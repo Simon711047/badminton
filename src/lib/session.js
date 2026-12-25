@@ -379,12 +379,12 @@ function clashes(s, now) {
   list.forEach((m, i) => {
     playersOf(m).forEach((id) => {
       const p = findPlayer(s, id);
-      if (i >= list.length - s.plan.length && p && !canPlay(p, m.at, m.at + dur)) found.add(`${id}|那時還不在場`);
-      list.slice(i + 1).forEach((o) => {
+      if (i >= list.length - s.plan.length && p && !canPlay(p, m.at, m.at + dur)) found.add(`${id}|那時還不在場|${i}`);
+      list.slice(i + 1).forEach((o, j) => {
         if (!playersOf(o).includes(id)) return;
         const gap = Math.abs(o.at - m.at);
-        if (gap < dur * 0.9) found.add(`${id}|同時段有兩場`);
-        else if (gap < dur * 1.5) found.add(`${id}|會連打兩場`);
+        if (gap < dur * 0.9) found.add(`${id}|同時段有兩場|${i}-${j}`);
+        else if (gap < dur * 1.5) found.add(`${id}|會連打兩場|${i}-${j}`);
       });
     });
   });
@@ -397,9 +397,9 @@ function warnings(s, after, now) {
   const groups = new Map();
   [...clashes(after, now)].filter((x) => !before.has(x)).forEach((x) => {
     const [id, what] = x.split('|');
-    groups.set(what, [...(groups.get(what) || []), findPlayer(s, id)?.name]);
+    groups.set(what, (groups.get(what) || new Set()).add(findPlayer(s, id)?.name));
   });
-  return [...groups].map(([what, who]) => `${who.join('、')}${what}`);
+  return [...groups].map(([what, who]) => `${[...who].join('、')}${what}`);
 }
 
 /** 可以整組對調的場次。正在打的只能和四個人都能上場的組對調。 */
