@@ -5,6 +5,7 @@
 // 誰先上：每開一場，就把 4 個名額平均記給所有在場的人，這是「應得場次」。
 //         應得場次減去已打場次，欠越多的人越優先；一樣時等越久越優先。
 // 怎麼配：在優先的人裡，挑重複對手與重複隊友最少的 4 人和分隊方式，
+//         真的要重複時，盡量隔一小時以上再碰到。
 //         有填程度時，兩隊程度總和也會盡量接近。
 //
 // 預排（plan）會模擬到活動結束，試很多種排法後留下整體最好的一種。
@@ -13,7 +14,7 @@ export const DEFAULT_LEVEL = 3;
 export const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 export const playersOf = (m) => [...m.a, ...m.b];
 
-const WEIGHT = { need: 20, wait: 2, opponent: 3, partner: 5, level: 2 };
+const WEIGHT = { need: 20, wait: 2, opponent: 3, partner: 5, level: 2, soon: 12 };
 const POOL = 11; // 一次最多考慮幾個人；11 取 4 再分 3 種隊伍，約一千種組合
 const MIN = 60000;
 
@@ -25,6 +26,8 @@ export class Ledger {
     this.partner = new Map();
     this.opponent = new Map();
     this.last = new Map(); // 最後一次上場是第幾場
+    this.met = new Map(); // 兩人最近一次當對手、當隊友是第幾場
+    this.soon = 0; // 不到一小時又碰到的程度，累計整場球局
     this.streak = new Map(); // 連續上場幾場
     this.freed = new Set(); // 剛下場、還沒有錯過任何一場的人
     this.credit = new Map();
@@ -42,15 +45,25 @@ export class Ledger {
 
   clone() {
     const l = new Ledger();
-    for (const k of ['played', 'partner', 'opponent', 'last', 'streak', 'credit']) l[k] = new Map(this[k]);
+    for (const k of ['played', 'partner', 'opponent', 'last', 'streak', 'credit', 'met']) l[k] = new Map(this[k]);
     l.freed = new Set(this.freed);
     l.pace = this.pace;
     l.count = this.count;
+    l.soon = this.soon;
     return l;
   }
 
-  record(m) {
+  // 兩人隔不到 hour 場又碰到時，越近數字越大（0 到 1）。
+  recent(role, x, y, hour) {
+    const at = this.met.get(role + pairKey(x, y));
+    return at == null ? 0 : Math.max(0, 1 - (this.count + 1 - at) / hour);
+  }
+
+  record(m, hour = 0) {
+    const pairs = [['隊友', ...m.a], ['隊友', ...m.b], ...m.a.flatMap((x) => m.b.map((y) => ['對手', x, y]))];
+    if (hour) pairs.forEach((p) => (this.soon += this.recent(...p, hour)));
     this.count++;
+    pairs.forEach(([role, x, y]) => this.met.set(role + pairKey(x, y), this.count));
     const ids = playersOf(m);
     ids.forEach((id) => {
       bump(this.played, id);
@@ -82,7 +95,7 @@ const SPLITS = [
 ];
 
 /** 從 pool 裡挑一場。人數不足 4 人時回傳 null。 */
-export function pickMatch(pool, ledger, { catchUp = false, level = () => DEFAULT_LEVEL, rng = Math.random, noise = 0 } = {}) {
+export function pickMatch(pool, ledger, { catchUp = false, level = () => DEFAULT_LEVEL, rng = Math.random, noise = 0, hour = 12 } = {}) {
   if (pool.length < 4) return null;
   let ranked = pool
     .map((id) => {
@@ -98,8 +111,9 @@ export function pickMatch(pool, ledger, { catchUp = false, level = () => DEFAULT
   const count = (map, x, y) => map.get(pairKey(x, y)) || 0;
   const n = ranked.length;
   const lv = ranked.map((p) => level(p.id));
-  const opp = ranked.map((x) => ranked.map((y) => WEIGHT.opponent * (2 * count(ledger.opponent, x.id, y.id)) ** 1.5));
-  const mate = ranked.map((x) => ranked.map((y) => WEIGHT.partner * (2 * count(ledger.partner, x.id, y.id)) ** 1.5));
+  const soon = (role, x, y) => WEIGHT.soon * ledger.recent(role, x.id, y.id, hour);
+  const opp = ranked.map((x) => ranked.map((y) => WEIGHT.opponent * (2 * count(ledger.opponent, x.id, y.id)) ** 1.5 + soon('對手', x, y)));
+  const mate = ranked.map((x) => ranked.map((y) => WEIGHT.partner * (2 * count(ledger.partner, x.id, y.id)) ** 1.5 + soon('隊友', x, y)));
   const need = ranked.map((p) => -WEIGHT.need * p.owed - WEIGHT.wait * p.wait + noise * p.r);
 
   let best = null;
@@ -154,7 +168,8 @@ function simulate(session, { now, begin, end, keep, noise, rng }) {
   const dur = settings.dur * MIN;
   const catchUp = settings.late === 'catchup';
   const levels = new Map(players.map((p) => [p.id, p.level || DEFAULT_LEVEL]));
-  const options = { catchUp, level: (id) => levels.get(id), rng, noise };
+  const hour = Math.max(1, (settings.courts * 60) / settings.dur); // 一小時大約打幾場
+  const options = { catchUp, level: (id) => levels.get(id), rng, noise, hour };
   const ledger = Ledger.from(session);
   const live = matches.filter((m) => m.endedAt == null);
 
@@ -206,7 +221,7 @@ function simulate(session, { now, begin, end, keep, noise, rng }) {
       continue;
     }
     ledger.share(present);
-    ledger.record(match);
+    ledger.record(match, hour);
     out.push({ a: match.a, b: match.b, court: c.court, at, pinned: !!match.pinned });
     c.busy = playersOf(match);
     c.free = at + dur;
@@ -224,7 +239,7 @@ function score({ ledger }, session) {
   let s = Math.max(0, spread - 1) * 60;
   ledger.opponent.forEach((n) => (s += 3 * (n - 1) ** 2 + (n > 2 ? 25 : 0)));
   ledger.partner.forEach((n) => (s += 6 * (n - 1) ** 2));
-  return s;
+  return s + 8 * ledger.soon;
 }
 
 /**

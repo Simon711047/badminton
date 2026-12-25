@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Ledger, playersOf } from '../../src/lib/scheduler.js';
+import { Ledger, pickMatch, playersOf } from '../../src/lib/scheduler.js';
 import * as S from '../../src/lib/session.js';
 import { exportBackup, mergeLibrary, parseImport } from '../../src/lib/backup.js';
 
@@ -69,6 +69,27 @@ describe('預排', () => {
     const lv = new Map(s.players.map((p) => [p.id, p.level]));
     const gaps = s.plan.map((m) => Math.abs(lv.get(m.a[0]) + lv.get(m.a[1]) - lv.get(m.b[0]) - lv.get(m.b[1])));
     expect(gaps.reduce((x, y) => x + y, 0) / gaps.length).toBeLessThan(1.5);
+  });
+});
+
+describe('重複的時間間隔', () => {
+  it('次數一樣時，挑最久沒搭檔的人當隊友', () => {
+    const l = new Ledger();
+    l.record({ a: ['a', 'b'], b: ['w', 'x'] });
+    for (let i = 0; i < 12; i++) l.record({ a: [`${i}p`, `${i}q`], b: [`${i}r`, `${i}s`] });
+    l.record({ a: ['a', 'c'], b: ['y', 'z'] });
+    l.record({ a: ['a', 'd'], b: ['u', 'v'] });
+    const m = pickMatch(['a', 'b', 'c', 'd'], l, { hour: 12 });
+    expect([m.a, m.b].map((t) => [...t].sort().join(''))).toContain('ab');
+  });
+
+  it('隔一小時以上再碰到就不扣分', () => {
+    const l = new Ledger();
+    l.record({ a: ['a', 'b'], b: ['c', 'd'] });
+    expect(l.recent('對手', 'a', 'c', 12)).toBeGreaterThan(0.9);
+    expect(l.recent('隊友', 'a', 'c', 12)).toBe(0);
+    for (let i = 0; i < 12; i++) l.record({ a: ['e', 'f'], b: ['g', 'h'] });
+    expect(l.recent('對手', 'a', 'c', 12)).toBe(0);
   });
 });
 
