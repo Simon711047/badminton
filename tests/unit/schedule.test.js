@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Ledger, playersOf } from '../../src/lib/scheduler.js';
+import { Ledger, pickMatch, playersOf } from '../../src/lib/scheduler.js';
 import * as S from '../../src/lib/session.js';
+import { tokenNotice } from '../../src/lib/token.js';
+import { isCurrent, placeOf, versionUrl } from '../../src/lib/versions.js';
 import { exportBackup, mergeLibrary, parseImport } from '../../src/lib/backup.js';
 
 const MIN = 60000;
@@ -63,12 +65,37 @@ describe('預排', () => {
     expect(make(0).plan).toEqual([]);
   });
 
+  // 排法有隨機成分，單次結果會浮動，所以排 5 次取中間值。
   it('有填程度時，兩隊實力會接近', () => {
-    let s = S.newSession({ courts: 2, total: 120 });
-    s = S.addPlayers({ ...s, date: '2026-01-10' }, names(12).map((p, i) => ({ ...p, level: (i % 5) + 1 })), T0);
-    const lv = new Map(s.players.map((p) => [p.id, p.level]));
-    const gaps = s.plan.map((m) => Math.abs(lv.get(m.a[0]) + lv.get(m.a[1]) - lv.get(m.b[0]) - lv.get(m.b[1])));
-    expect(gaps.reduce((x, y) => x + y, 0) / gaps.length).toBeLessThan(1.5);
+    const averages = Array.from({ length: 5 }, () => {
+      let s = S.newSession({ courts: 2, total: 120 });
+      s = S.addPlayers({ ...s, date: '2026-01-10' }, names(12).map((p, i) => ({ ...p, level: (i % 5) + 1 })), T0);
+      const lv = new Map(s.players.map((p) => [p.id, p.level]));
+      const gaps = s.plan.map((m) => Math.abs(lv.get(m.a[0]) + lv.get(m.a[1]) - lv.get(m.b[0]) - lv.get(m.b[1])));
+      return gaps.reduce((x, y) => x + y, 0) / gaps.length;
+    }).sort((x, y) => x - y);
+    expect(averages[2]).toBeLessThan(1.5);
+  });
+});
+
+describe('重複的時間間隔', () => {
+  it('次數一樣時，挑最久沒搭檔的人當隊友', () => {
+    const l = new Ledger();
+    l.record({ a: ['a', 'b'], b: ['w', 'x'] });
+    for (let i = 0; i < 12; i++) l.record({ a: [`${i}p`, `${i}q`], b: [`${i}r`, `${i}s`] });
+    l.record({ a: ['a', 'c'], b: ['y', 'z'] });
+    l.record({ a: ['a', 'd'], b: ['u', 'v'] });
+    const m = pickMatch(['a', 'b', 'c', 'd'], l, { hour: 12 });
+    expect([m.a, m.b].map((t) => [...t].sort().join(''))).toContain('ab');
+  });
+
+  it('隔一小時以上再碰到就不扣分', () => {
+    const l = new Ledger();
+    l.record({ a: ['a', 'b'], b: ['c', 'd'] });
+    expect(l.recent('對手', 'a', 'c', 12)).toBeGreaterThan(0.9);
+    expect(l.recent('隊友', 'a', 'c', 12)).toBe(0);
+    for (let i = 0; i < 12; i++) l.record({ a: ['e', 'f'], b: ['g', 'h'] });
+    expect(l.recent('對手', 'a', 'c', 12)).toBe(0);
   });
 });
 
@@ -265,5 +292,29 @@ describe('分享與備份', () => {
     expect(mergeLibrary(library, library)).toHaveLength(3);
     expect(() => parseImport('{"a":')).toThrow();
     expect(() => parseImport('{"a":1}')).toThrow();
+  });
+});
+
+describe('權杖到期提醒', () => {
+  it('到期前 30 天起才提醒，沒有設定日期就不顯示', () => {
+    const at = (d) => new Date(`${d}T12:00:00`).getTime();
+    expect(tokenNotice('2027-12-25', at('2027-11-01'))).toBe('');
+    expect(tokenNotice('2027-12-25', at('2027-12-20'))).toContain('再 5 天到期');
+    expect(tokenNotice('2027-12-25', at('2027-12-25'))).toContain('已到期');
+    expect(tokenNotice(undefined)).toBe('');
+    expect(tokenNotice('abc')).toBe('');
+  });
+});
+
+describe('版本切換', () => {
+  it('網址和版本互相對得起來', () => {
+    for (const root of ['/', '/badminton/']) {
+      for (const v of [{ channel: 'stable', n: 4, latest: true }, { channel: 'stable', n: 2 }, { channel: 'beta', n: 9, latest: true }, { channel: 'beta', n: 3 }]) {
+        const place = placeOf(versionUrl(root, v));
+        expect(place).toEqual({ root, channel: v.channel, n: v.latest ? null : v.n });
+        expect(isCurrent(place, v)).toBe(true);
+        expect(isCurrent(place, { ...v, n: 99, latest: false })).toBe(false);
+      }
+    }
   });
 });

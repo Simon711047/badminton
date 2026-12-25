@@ -179,7 +179,9 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 
 .empty { flex: 1; display: grid; gap: 12px; align-content: center; justify-items: center; text-align: center; padding: 48px 24px; }
 .problem { background: var(--warn-bg); color: var(--warn); padding: 8px 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.update { padding-top: max(4px, env(safe-area-inset-top)); padding-bottom: 4px; }
 .problem button { border: 0; background: none; font-weight: 700; min-height: 36px; white-space: nowrap; }
+.update button { min-width: 44px; min-height: 44px; }
 
 .toast-area { position: absolute; left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); display: flex; justify-content: center; pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; max-width: 100%; background: #17231d; color: #fff; padding: 4px 6px 4px 16px; border-radius: 12px; min-height: 48px; box-shadow: 0 6px 20px #0005; }
@@ -212,7 +214,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .mine { font-weight: 700; font-size: 1.1rem; }
 
 @container frame (min-width: 820px) {
-  .top { padding-left: 124px; }
+  .top, .update { padding-left: 124px; }
   main { padding: 22px 28px 60px 128px; }
   .tabs { position: absolute; inset: 0 auto 0 0; width: 100px; grid-template-columns: 1fr; align-content: start; gap: 6px; border-top: 0; border-right: 1px solid var(--line); padding-top: 70px; }
   .tabs button { min-height: 70px; font-size: 0.9rem; }

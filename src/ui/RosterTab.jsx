@@ -108,6 +108,8 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
   const [text, setText] = useState('');
   const [type, setType] = useState('dropin');
   const [open, setOpen] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState('all');
   const counts = S.gameCounts(session);
   const inToday = new Set(session.players.map((p) => p.name));
   const rest = library.filter((p) => !inToday.has(p.name));
@@ -136,6 +138,16 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
     setText('');
   };
 
+  const addForm = (
+    <form className="add" onSubmit={submit}>
+      <input aria-label="新增名字" placeholder="輸入名字，多人用逗號分開" value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn primary" disabled={!text.trim()}>加入</button>
+      <Segmented label="新增的類別" value={type} options={TYPES} onChange={setType} />
+    </form>
+  );
+  const shown = pick === 'all' ? rest : rest.filter((p) => p.type === pick);
+  const shownRents = shown.filter((p) => p.type === 'rent');
+
   const listed = [...session.players].sort((x, y) =>
     sort === 'name' ? x.name.localeCompare(y.name, 'zh-Hant') : sort === 'games' ? counts.get(x.id).total - counts.get(y.id).total : 0,
   );
@@ -144,25 +156,11 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
   return (
     <div className="roster">
       <Segmented label="名單" value={view} options={[['today', `今天 ${session.players.length}`], ['library', `球員庫 ${library.length}`]]} onChange={(v) => { setView(v); setOpen(null); }} />
-      <form className="add" onSubmit={submit}>
-        <input aria-label="新增名字" placeholder="輸入名字，多人用逗號分開" value={text} onChange={(e) => setText(e.target.value)} />
-        <button className="btn primary" disabled={!text.trim()}>加入</button>
-        <Segmented label="新增的類別" value={type} options={TYPES} onChange={setType} />
-      </form>
+      {view === 'today' && <button className="btn primary wide" onClick={() => setAdding(true)}>＋ 新增球員</button>}
+      {view === 'library' && addForm}
 
       {view === 'today' ? (
         <>
-          {rest.length > 0 && (
-            <section>
-              <h2>從球員庫加入 <small>點名字</small></h2>
-              <div className="chips">
-                {rents.length > 1 && <button className="chip all" onClick={() => add(rents, `加入 ${rents.length} 位長租`)}>＋ 全部長租</button>}
-                {rest.map((p) => (
-                  <button key={p.id} className={`chip ${p.type}`} onClick={() => add([p], `加入${p.name}`)}>＋ {p.name}</button>
-                ))}
-              </div>
-            </section>
-          )}
           {session.players.length > 0 ? (
             <section>
               <div className="heading">
@@ -211,6 +209,23 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
         </ul>
       ) : (
         <p className="muted">球員庫是空的。可以貼上整串名字，或到「球局」匯入舊網頁的球員。</p>
+      )}
+      {adding && view === 'today' && (
+        <Sheet title="新增球員" onClose={() => setAdding(false)}>
+          {addForm}
+          {rest.length > 0 && (
+            <>
+              <h3>從球員庫加入 <small>點名字</small></h3>
+              <Segmented label="名單類別" value={pick} options={[['all', `全部 ${rest.length}`], ['rent', `長租 ${rents.length}`], ['dropin', `臨打 ${rest.length - rents.length}`]]} onChange={setPick} />
+              <div className="chips">
+                {shownRents.length > 1 && <button className="chip all" onClick={() => add(shownRents, `加入 ${shownRents.length} 位長租`)}>＋ 全部長租</button>}
+                {shown.map((p) => (
+                  <button key={p.id} className={`chip ${p.type}`} onClick={() => add([p], `加入${p.name}`)}>＋ {p.name}</button>
+                ))}
+              </div>
+            </>
+          )}
+        </Sheet>
       )}
       {current && view === 'today' && <PlayerSheet session={session} player={current} act={act} onClose={() => setOpen(null)} />}
       {current && view === 'library' && <EntrySheet entry={current} library={library} saveLibrary={saveLibrary} act={act} onClose={() => setOpen(null)} />}

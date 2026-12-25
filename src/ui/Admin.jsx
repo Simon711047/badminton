@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { tokenNotice } from '../lib/token.js';
 import { REQUEST_STATUS } from './GameTab.jsx';
 import { Icon, Segmented } from './common.jsx';
 
+const TOKEN_HELP = 'https://github.com/Simon711047/badminton#readme';
 const day = (ms) => new Date(ms).toLocaleDateString('zh-TW');
 
 // 只有管理者進得來；資料庫規則也只允許管理者讀寫這些資料。
@@ -23,6 +25,7 @@ export default function Admin({ store, onClose }) {
       setError('沒有更新，請確認網路後再試一次。');
     }
   };
+  const notice = tokenNotice(import.meta.env.VITE_CLAUDE_TOKEN_EXPIRES);
   const list = members || [];
   const pending = list.filter((m) => m.status === 'pending').sort((x, y) => x.createdAt - y.createdAt);
   const approved = list.filter((m) => m.status === 'approved');
@@ -36,6 +39,7 @@ export default function Admin({ store, onClose }) {
       </header>
       <main className="plain">
         <div>
+          {notice && <p className="notice">{notice}<a href={TOKEN_HELP} target="_blank" rel="noreferrer">看更新步驟</a></p>}
           <Segmented label="審核" value={view} options={[['members', `帳號 ${list.length}`], ['requests', `修改需求 ${requests.length}`]]} onChange={setView} />
           {error && <p className="error" role="alert">{error}</p>}
           {view === 'members' ? (

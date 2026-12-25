@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react';
 import { exportBackup, mergeLibrary, parseImport } from '../lib/backup.js';
 import * as S from '../lib/session.js';
 import { isBeta } from '../lib/store.js';
+import { isCurrent, placeOf, versionUrl } from '../lib/versions.js';
 import { Segmented, Sheet, Stepper } from './common.jsx';
 
-export const REQUEST_STATUS = { new: '等待處理', working: '修改中', done: '已放上測試版', failed: '沒有完成', rejected: '未處理' };
+export const REQUEST_STATUS = { new: '等待處理', working: '修改中', done: '已放上測試版', failed: '沒有修改', rejected: '未處理' };
 
-function Requests({ store, user, onClose }) {
+function Requests({ store, user, canPropose, onClose }) {
   const [text, setText] = useState('');
   const [list, setList] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => store.watchRequests(user.uid, setList, () => setError('讀不到之前的需求，請稍後再試。')), [store, user.uid]);
+  useEffect(() => store.watchRequests(null, setList, () => setError('讀不到大家的需求，請稍後再試。')), [store]);
   const send = async () => {
     setBusy(true);
     setError('');
@@ -24,18 +25,24 @@ function Requests({ store, user, onClose }) {
     setBusy(false);
   };
   return (
-    <Sheet title="提出修改" onClose={onClose}>
-      <p>寫下哪裡不好用、希望變成怎樣。送出後會由 Claude 自動修改測試版，通過測試才會放上去。內容和修改紀錄會公開在程式碼網站，請不要寫個人資料。</p>
-      <textarea aria-label="修改內容" rows={5} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：等候名單的字再大一點" />
+    <Sheet title={canPropose ? '提出修改' : '修改清單'} onClose={onClose}>
+      {canPropose ? (
+        <>
+          <p>寫下哪裡不好用、希望變成怎樣。送出後會由 Claude 自動修改測試版，通過測試才會放上去。內容和修改紀錄會公開在程式碼網站，請不要寫個人資料。</p>
+          <textarea aria-label="修改內容" rows={5} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：等候名單的字再大一點" />
+        </>
+      ) : <p className="muted">想提出修改，請管理者開放權限。</p>}
       {error && <p className="error">{error}</p>}
-      <button className="btn primary wide" disabled={busy || text.trim().length < 5} onClick={send}>送出</button>
+      {canPropose && <button className="btn primary wide" disabled={busy || text.trim().length < 5} onClick={send}>送出</button>}
       {list.length > 0 && (
         <>
-          <h3>我提過的</h3>
+          <h3>大家提過的</h3>
+          {canPropose && <p className="muted">送出前先看看有沒有人提過一樣的。</p>}
           <ul className="requests">
             {list.map((r) => (
               <li key={r.id}>
-                <b>{REQUEST_STATUS[r.status] || r.status}</b>
+                <b>{REQUEST_STATUS[r.status] || r.status}</b>{' '}
+                <small className="muted">{r.uid === user.uid ? '我' : r.name || '球友'}</small>
                 <p>{r.text}</p>
                 {r.result && <small>{r.result}</small>}
               </li>
@@ -43,13 +50,34 @@ function Requests({ store, user, onClose }) {
           </ul>
         </>
       )}
+      {!canPropose && !error && !list.length && <p className="muted">還沒有人提出修改。</p>}
     </Sheet>
   );
 }
 
+const CHANNELS = { stable: '穩定版', beta: '測試版' };
+const place = placeOf(location.pathname);
+
 function VersionCard({ store, user, session, library }) {
   const [open, setOpen] = useState(false);
-  const other = isBeta ? '穩定版' : '測試版';
+  const [list, setList] = useState(null);
+  const [error, setError] = useState('');
+  const [target, setTarget] = useState(null);
+  const show = async () => {
+    setOpen(true);
+    setTarget(null);
+    setError('');
+    try {
+      const res = await fetch(`${place.root}versions.json`, { cache: 'no-store' });
+      if (!res.ok) throw new Error();
+      setList(await res.json());
+    } catch {
+      setError('讀不到版本清單，請確認網路後再試一次。');
+    }
+  };
+  const go = (v) => {
+    location.href = versionUrl(place.root, v);
+  };
   const leave = (carry) => {
     if (carry) {
       const copy = parseImport(exportBackup(library, session));
@@ -57,18 +85,47 @@ function VersionCard({ store, user, session, library }) {
       store.save(user.uid, 'library', { players: copy.library }, failed, !isBeta);
       store.save(user.uid, 'session', copy.session, failed, !isBeta);
     }
-    location.href = isBeta ? '../' : './beta/';
+    go(target);
   };
+  const other = CHANNELS[isBeta ? 'stable' : 'beta'];
   return (
     <section className="card">
-      <h2>版本 <small>目前是{isBeta ? '測試版' : '穩定版'}</small></h2>
-      <p className="muted">{isBeta ? '測試版會先放上新的修改。不順手時可以隨時換回穩定版。' : '測試版有球友提出的新修改，可以隨時換回來。'}兩個版本的資料分開存。</p>
-      <button className="btn wide" onClick={() => setOpen(true)}>切換到{other}</button>
+      <h2>版本 <small>目前是{CHANNELS[place.channel]}{place.n ? `第 ${place.n} 版（舊版本）` : ''}</small></h2>
+      <p className="muted">{isBeta ? '測試版會先放上新的修改。' : '測試版有球友提出的新修改。'}不順手時可以切換到其他版本，也能切回更早的版本。</p>
+      <button className="btn wide" onClick={show}>切換版本</button>
       {open && (
-        <Sheet title={`切換到${other}`} onClose={() => setOpen(false)}>
-          <p>要把現在的球員庫和球局一起帶過去嗎？帶過去會取代{other}裡原本的資料。</p>
-          <button className="btn primary wide" onClick={() => leave(true)}>帶資料過去</button>
-          <button className="btn wide" onClick={() => leave(false)}>用{other}原本的資料</button>
+        <Sheet title={target ? `切換到${other}` : '切換版本'} onClose={() => setOpen(false)}>
+          {target ? (
+            <>
+              <p>要把現在的球員庫和球局一起帶過去嗎？帶過去會取代{other}裡原本的資料。</p>
+              <button className="btn primary wide" onClick={() => leave(true)}>帶資料過去</button>
+              <button className="btn wide" onClick={() => leave(false)}>用{other}原本的資料</button>
+            </>
+          ) : (
+            <>
+              <p className="muted">同一種版本不管新舊，都用同一份資料。穩定版和測試版的資料分開存。</p>
+              {error && <p className="error" role="alert">{error}</p>}
+              {Object.entries(CHANNELS).map(([channel, title]) => {
+                const versions = (list || []).filter((v) => v.channel === channel);
+                return versions.length > 0 && (
+                  <section key={channel}>
+                    <h3>{title}</h3>
+                    <ul className="requests">
+                      {versions.map((v) => (
+                        <li key={v.n}>
+                          <b>第 {v.n} 版{v.latest && '（最新）'}</b> <small className="muted">{new Date(v.date).toLocaleDateString('zh-TW')}</small>
+                          <p>{v.note}</p>
+                          {isCurrent(place, v)
+                            ? <small>目前使用的版本</small>
+                            : <button className="btn" onClick={() => (channel === place.channel ? go(v) : setTarget(v))}>切換到這一版</button>}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
+            </>
+          )}
         </Sheet>
       )}
     </section>
@@ -214,7 +271,7 @@ export default function GameTab({ session, library, act, saveLibrary, replace, a
           <h2>帳號 <small>{access.isAdmin ? '管理者' : access.canPropose ? '可以提出修改' : ''}</small></h2>
           <p>{user.name}{user.email && user.email !== user.name && <><br /><small className="muted">{user.email}</small></>}</p>
           <div className="row">
-            {access.canPropose && <button className="btn" onClick={() => setAsking(true)}>提出修改</button>}
+            <button className="btn" onClick={() => setAsking(true)}>{access.canPropose ? '提出修改' : '修改清單'}</button>
             {access.isAdmin && <button className="btn" onClick={onAdmin}>審核申請</button>}
             <button className="btn" onClick={onSignOut}>登出</button>
           </div>
@@ -225,7 +282,7 @@ export default function GameTab({ session, library, act, saveLibrary, replace, a
           <p className="muted">資料只存在這個瀏覽器，沒有登入和分享連結。</p>
         </section>
       )}
-      {asking && <Requests store={store} user={user} onClose={() => setAsking(false)} />}
+      {asking && <Requests store={store} user={user} canPropose={access.canPropose} onClose={() => setAsking(false)} />}
     </div>
   );
 }
