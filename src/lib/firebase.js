@@ -125,9 +125,10 @@ export function firebaseStore(channel, config, emulator) {
     watchMembers: (cb, onError) =>
       onSnapshot(collection(db, 'members'), (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), failed(onError)),
     review: (id, patch) => updateDoc(doc(db, 'members', id), patch),
+    // 需求會給其他人看，沒有設定名字的帳號只留 @ 前面，不露出 email。
     sendRequest: (user, text) =>
-      addDoc(collection(db, 'requests'), { uid: user.uid, name: user.name.slice(0, 100), text, status: 'new', createdAt: Date.now() }),
-    // uid 留空時看全部，只有管理者讀得到。
+      addDoc(collection(db, 'requests'), { uid: user.uid, name: user.name.split('@')[0].slice(0, 100), text, status: 'new', createdAt: Date.now() }),
+    // uid 留空時看所有人的需求，核准過的帳號都讀得到。
     watchRequests: (uid, cb, onError) =>
       onSnapshot(
         uid ? query(collection(db, 'requests'), where('uid', '==', uid)) : collection(db, 'requests'),
