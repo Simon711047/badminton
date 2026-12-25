@@ -9,6 +9,13 @@ import { join, resolve } from 'node:path';
 
 const KEEP = 10; // 每種版本在網站上保留最近幾個，更早的仍留在標籤裡
 const APP = ['src', 'public', 'index.html', 'package-lock.json'];
+// 開始記錄版本之前就有的版本，第一次執行時補上標籤
+const EARLY = [
+  ['stable-1', '3729c5f', '新版網站上線'],
+  ['beta-1', '3729c5f', '新版網站上線'],
+  ['beta-2', '02bb86d', '重複的對手和隊友盡量隔一小時以上'],
+  ['beta-3', '6395d6a', 'Claude 權杖快到期時提醒管理者'],
+];
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const lines = (text) => text.split('\n').filter(Boolean);
 const run = (cwd, cmd, ...args) => execFileSync(cmd, args, { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
@@ -22,6 +29,12 @@ const tags = (channel) =>
     .filter((v) => Number.isInteger(v.n))
     .sort((a, b) => b.n - a.n);
 
+function push(name, note, ref) {
+  git('tag', '-a', name, '-m', note, ref);
+  git('push', 'origin', `refs/tags/${name}`);
+  console.log(`新增 ${name}：${note}`);
+}
+
 function tag(channel, ref) {
   const [last] = tags(channel);
   if (last && !git('diff', '--name-only', last.name, ref, '--', ...APP)) return;
@@ -31,10 +44,7 @@ function tag(channel, ref) {
     const merged = lines(git('tag', '-l', 'beta-*', '--merged', ref, ...(last ? ['--no-merged', last.name] : []), '--format=%(contents:subject)'));
     if (merged.length) note = merged.join('；');
   }
-  const name = `${channel}-${(last?.n || 0) + 1}`;
-  git('tag', '-a', name, '-m', note.slice(0, 300), ref);
-  git('push', 'origin', `refs/tags/${name}`);
-  console.log(`新增 ${name}：${note}`);
+  push(`${channel}-${(last?.n || 0) + 1}`, note.slice(0, 300), ref);
 }
 
 function build(site) {
@@ -76,6 +86,7 @@ function build(site) {
 
 const [command, site] = process.argv.slice(2);
 if (command === 'tag') {
+  if (!git('tag', '-l', 'stable-*', 'beta-*')) for (const [name, ref, note] of EARLY) push(name, note, ref);
   tag('beta', 'origin/beta');
   tag('stable', 'origin/main');
 } else if (command === 'build' && site) {

@@ -97,7 +97,7 @@ if (command === 'claim') {
     }
   }
 } else if (command === 'finish' && ['done', 'failed'].includes(status)) {
-  await patch(id, { status, result: rest.join(' ').slice(0, 500), finishedAt: Date.now() });
+  await patch(id, { status, result: rest.filter(Boolean).join(' ').slice(0, 800), finishedAt: Date.now() });
 } else {
   throw new Error('用法：claim 或 finish <id> <done|failed> <說明>');
 }
