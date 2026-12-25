@@ -12,7 +12,7 @@ function Requests({ store, user, onClose }) {
   const [list, setList] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => store.watchRequests(user.uid, setList, () => setError('讀不到之前的需求，請稍後再試。')), [store, user.uid]);
+  useEffect(() => store.watchRequests(null, setList, () => setError('讀不到大家的需求，請稍後再試。')), [store]);
   const send = async () => {
     setBusy(true);
     setError('');
@@ -32,11 +32,13 @@ function Requests({ store, user, onClose }) {
       <button className="btn primary wide" disabled={busy || text.trim().length < 5} onClick={send}>送出</button>
       {list.length > 0 && (
         <>
-          <h3>我提過的</h3>
+          <h3>大家提過的</h3>
+          <p className="muted">送出前先看看有沒有人提過一樣的。</p>
           <ul className="requests">
             {list.map((r) => (
               <li key={r.id}>
                 <b>{REQUEST_STATUS[r.status] || r.status}</b>
+                <small>{r.uid === user.uid ? '我' : r.name || '球友'}</small>
                 <p>{r.text}</p>
                 {r.result && <small>{r.result}</small>}
               </li>
