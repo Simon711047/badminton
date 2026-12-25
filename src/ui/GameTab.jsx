@@ -7,7 +7,7 @@ import { Segmented, Sheet, Stepper } from './common.jsx';
 
 export const REQUEST_STATUS = { new: '等待處理', working: '修改中', done: '已放上測試版', failed: '沒有修改', rejected: '未處理' };
 
-function Requests({ store, user, onClose }) {
+function Requests({ store, user, canPropose, onClose }) {
   const [text, setText] = useState('');
   const [list, setList] = useState([]);
   const [error, setError] = useState('');
@@ -25,20 +25,24 @@ function Requests({ store, user, onClose }) {
     setBusy(false);
   };
   return (
-    <Sheet title="提出修改" onClose={onClose}>
-      <p>寫下哪裡不好用、希望變成怎樣。送出後會由 Claude 自動修改測試版，通過測試才會放上去。內容和修改紀錄會公開在程式碼網站，請不要寫個人資料。</p>
-      <textarea aria-label="修改內容" rows={5} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：等候名單的字再大一點" />
+    <Sheet title={canPropose ? '提出修改' : '修改清單'} onClose={onClose}>
+      {canPropose ? (
+        <>
+          <p>寫下哪裡不好用、希望變成怎樣。送出後會由 Claude 自動修改測試版，通過測試才會放上去。內容和修改紀錄會公開在程式碼網站，請不要寫個人資料。</p>
+          <textarea aria-label="修改內容" rows={5} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：等候名單的字再大一點" />
+        </>
+      ) : <p className="muted">想提出修改，請管理者開放權限。</p>}
       {error && <p className="error">{error}</p>}
-      <button className="btn primary wide" disabled={busy || text.trim().length < 5} onClick={send}>送出</button>
+      {canPropose && <button className="btn primary wide" disabled={busy || text.trim().length < 5} onClick={send}>送出</button>}
       {list.length > 0 && (
         <>
           <h3>大家提過的</h3>
-          <p className="muted">送出前先看看有沒有人提過一樣的。</p>
+          {canPropose && <p className="muted">送出前先看看有沒有人提過一樣的。</p>}
           <ul className="requests">
             {list.map((r) => (
               <li key={r.id}>
-                <b>{REQUEST_STATUS[r.status] || r.status}</b>
-                <small>{r.uid === user.uid ? '我' : r.name || '球友'}</small>
+                <b>{REQUEST_STATUS[r.status] || r.status}</b>{' '}
+                <small className="muted">{r.uid === user.uid ? '我' : r.name || '球友'}</small>
                 <p>{r.text}</p>
                 {r.result && <small>{r.result}</small>}
               </li>
@@ -46,6 +50,7 @@ function Requests({ store, user, onClose }) {
           </ul>
         </>
       )}
+      {!canPropose && !error && !list.length && <p className="muted">還沒有人提出修改。</p>}
     </Sheet>
   );
 }
@@ -266,7 +271,7 @@ export default function GameTab({ session, library, act, saveLibrary, replace, a
           <h2>帳號 <small>{access.isAdmin ? '管理者' : access.canPropose ? '可以提出修改' : ''}</small></h2>
           <p>{user.name}{user.email && user.email !== user.name && <><br /><small className="muted">{user.email}</small></>}</p>
           <div className="row">
-            {access.canPropose && <button className="btn" onClick={() => setAsking(true)}>提出修改</button>}
+            <button className="btn" onClick={() => setAsking(true)}>{access.canPropose ? '提出修改' : '修改清單'}</button>
             {access.isAdmin && <button className="btn" onClick={onAdmin}>審核申請</button>}
             <button className="btn" onClick={onSignOut}>登出</button>
           </div>
@@ -277,7 +282,7 @@ export default function GameTab({ session, library, act, saveLibrary, replace, a
           <p className="muted">資料只存在這個瀏覽器，沒有登入和分享連結。</p>
         </section>
       )}
-      {asking && <Requests store={store} user={user} onClose={() => setAsking(false)} />}
+      {asking && <Requests store={store} user={user} canPropose={access.canPropose} onClose={() => setAsking(false)} />}
     </div>
   );
 }
