@@ -9,12 +9,26 @@ permissions:
 concurrency:
   group: pages
 jobs:
-  build:
+  tag:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v7
-        with: { ref: main, path: stable, persist-credentials: false }
+        with: { ref: main, fetch-depth: 0 }
+      - run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          node scripts/versions.mjs tag
+  build:
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VITE_CLAUDE_TOKEN_EXPIRES: ${{ vars.CLAUDE_TOKEN_EXPIRES }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main, path: stable, fetch-depth: 0, persist-credentials: false }
       - uses: actions/checkout@v7
         with: { ref: beta, path: beta, persist-credentials: false }
       - uses: actions/setup-node@v7
@@ -26,6 +40,9 @@ jobs:
         working-directory: beta
         run: npm ci && npm test && npm run build
       - run: mkdir site && cp -r stable/dist/. site/ && mkdir site/beta && cp -r beta/dist/. site/beta/
+      - name: 建置可以切回的舊版本
+        working-directory: stable
+        run: node scripts/versions.mjs build ../site
       - uses: actions/upload-pages-artifact@v5
         with: { path: site }
   deploy:
