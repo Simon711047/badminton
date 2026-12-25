@@ -208,6 +208,7 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .picks.groups { grid-template-columns: 1fr; }
 .picks .warn { color: var(--warn); }
 .link { overflow-wrap: anywhere; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 0.9rem; }
+.changes { height: 9em; overflow-y: auto; align-content: start; padding-left: 1.2em; list-style: disc; overflow-wrap: anywhere; }
 .requests { display: grid; gap: 8px; }
 .requests li { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }
 

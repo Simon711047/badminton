@@ -58,11 +58,14 @@ function Requests({ store, user, canPropose, onClose }) {
 const CHANNELS = { stable: '穩定版', beta: '測試版' };
 const place = placeOf(location.pathname);
 
+const keyOf = (v) => (v ? `${v.channel}-${v.n}` : '');
+
 function VersionCard({ store, user, session, library }) {
   const [open, setOpen] = useState(false);
   const [list, setList] = useState(null);
   const [error, setError] = useState('');
   const [target, setTarget] = useState(null);
+  const [picked, setPicked] = useState('');
   const show = async () => {
     setOpen(true);
     setTarget(null);
@@ -70,7 +73,9 @@ function VersionCard({ store, user, session, library }) {
     try {
       const res = await fetch(`${place.root}versions.json`, { cache: 'no-store' });
       if (!res.ok) throw new Error();
-      setList(await res.json());
+      const versions = await res.json();
+      setList(versions);
+      setPicked(keyOf(versions.find((v) => isCurrent(place, v)) || versions[0]));
     } catch {
       setError('讀不到版本清單，請確認網路後再試一次。');
     }
@@ -87,6 +92,7 @@ function VersionCard({ store, user, session, library }) {
     }
     go(target);
   };
+  const chosen = (list || []).find((v) => keyOf(v) === picked);
   const other = CHANNELS[isBeta ? 'stable' : 'beta'];
   return (
     <section className="card">
@@ -105,25 +111,32 @@ function VersionCard({ store, user, session, library }) {
             <>
               <p className="muted">同一種版本不管新舊，都用同一份資料。穩定版和測試版的資料分開存。</p>
               {error && <p className="error" role="alert">{error}</p>}
-              {Object.entries(CHANNELS).map(([channel, title]) => {
-                const versions = (list || []).filter((v) => v.channel === channel);
-                return versions.length > 0 && (
-                  <section key={channel}>
-                    <h3>{title}</h3>
-                    <ul className="requests">
-                      {versions.map((v) => (
-                        <li key={v.n}>
-                          <b>第 {v.n} 版{v.latest && '（最新）'}</b> <small className="muted">{new Date(v.date).toLocaleDateString('zh-TW')}</small>
-                          <p>{v.note}</p>
-                          {isCurrent(place, v)
-                            ? <small>目前使用的版本</small>
-                            : <button className="btn" onClick={() => (channel === place.channel ? go(v) : setTarget(v))}>切換到這一版</button>}
-                        </li>
-                      ))}
+              {chosen && (
+                <>
+                  <select aria-label="選擇版本" value={picked} onChange={(e) => setPicked(e.target.value)}>
+                    {Object.entries(CHANNELS).map(([channel, title]) => (
+                      <optgroup key={channel} label={title}>
+                        {list.filter((v) => v.channel === channel).map((v) => (
+                          <option key={v.n} value={keyOf(v)}>{title} {v.n}{v.latest && '（最新）'}{isCurrent(place, v) && '（目前使用）'}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                  <div className="card">
+                    <h3>這一版改了什麼 <small>{new Date(chosen.date).toLocaleDateString('zh-TW')}</small></h3>
+                    <ul className="changes">
+                      {chosen.note.split('；').map((x, i) => <li key={i}>{x}</li>)}
                     </ul>
-                  </section>
-                );
-              })}
+                  </div>
+                  <button
+                    className="btn primary wide"
+                    disabled={isCurrent(place, chosen)}
+                    onClick={() => (chosen.channel === place.channel ? go(chosen) : setTarget(chosen))}
+                  >
+                    {isCurrent(place, chosen) ? '目前就是這一版' : `切換到${CHANNELS[chosen.channel]} ${chosen.n}`}
+                  </button>
+                </>
+              )}
             </>
           )}
         </Sheet>
