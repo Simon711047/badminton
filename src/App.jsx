@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as S from './lib/session.js';
 import { isBeta, openStore, prefs as saved } from './lib/store.js';
 import { Confirm, copyText, Icon, Sheet } from './ui/common.jsx';
+import { tokenNotice } from './lib/token.js';
 import Admin from './ui/Admin.jsx';
 import GameTab from './ui/GameTab.jsx';
 import Login from './ui/Login.jsx';
@@ -165,7 +166,7 @@ function Workspace({ store, user, access, prefs, setPref }) {
     replace: (next, message) => act(() => ({ ...next, shareId: latest.current.shareId }), message),
   };
   const Tab = { game: GameTab, roster: RosterTab, schedule: ScheduleTab, pay: PayTab }[current];
-  const badge = { game: pending, schedule: session.players.filter((p) => p.status === 'late').length, pay: session.players.filter((p) => !p.paid).length };
+  const badge = { game: pending + (access.isAdmin && tokenNotice(import.meta.env.VITE_CLAUDE_TOKEN_EXPIRES) ? 1 : 0), schedule: session.players.filter((p) => p.status === 'late').length, pay: session.players.filter((p) => !p.paid).length };
 
   if (admin && access.isAdmin) return <Admin store={store} onClose={() => setAdmin(false)} />;
 

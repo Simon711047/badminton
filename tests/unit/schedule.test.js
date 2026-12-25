@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Ledger, pickMatch, playersOf } from '../../src/lib/scheduler.js';
 import * as S from '../../src/lib/session.js';
+import { tokenNotice } from '../../src/lib/token.js';
 import { exportBackup, mergeLibrary, parseImport } from '../../src/lib/backup.js';
 
 const MIN = 60000;
@@ -286,5 +287,16 @@ describe('分享與備份', () => {
     expect(mergeLibrary(library, library)).toHaveLength(3);
     expect(() => parseImport('{"a":')).toThrow();
     expect(() => parseImport('{"a":1}')).toThrow();
+  });
+});
+
+describe('權杖到期提醒', () => {
+  it('到期前 30 天起才提醒，沒有設定日期就不顯示', () => {
+    const at = (d) => new Date(`${d}T12:00:00`).getTime();
+    expect(tokenNotice('2027-12-25', at('2027-11-01'))).toBe('');
+    expect(tokenNotice('2027-12-25', at('2027-12-20'))).toContain('再 5 天到期');
+    expect(tokenNotice('2027-12-25', at('2027-12-25'))).toContain('已到期');
+    expect(tokenNotice(undefined)).toBe('');
+    expect(tokenNotice('abc')).toBe('');
   });
 });
