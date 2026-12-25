@@ -51,5 +51,8 @@
 
 執行前可以在 GitHub 比較 `main` 和 `beta` 看改了什麼。
 
+## 從舊網頁搬資料
+在舊網頁按「複製匯出球員庫」，或用「備份與匯出」下載 JSON 檔，再到新網站「球局」頁的「匯入資料」貼上或選擇檔案。資料存在每個人自己的瀏覽器，所以要各自匯出。
+
 ## 開發
 需要 Node 24。`npm install` 後：`npm run dev` 開發、`npm test` 單元測試、`npm run test:rules` 資料庫規則測試（另需 Java 25）、`npx vite build --mode demo` 產生單檔試用版。

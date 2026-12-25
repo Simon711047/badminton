@@ -210,7 +210,7 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
           ))}
         </ul>
       ) : (
-        <p className="muted">球員庫是空的。可以貼上整串名字，或到「球局」匯入舊的備份檔。</p>
+        <p className="muted">球員庫是空的。可以貼上整串名字，或到「球局」匯入舊網頁的球員。</p>
       )}
       {current && view === 'today' && <PlayerSheet session={session} player={current} act={act} onClose={() => setOpen(null)} />}
       {current && view === 'library' && <EntrySheet entry={current} library={library} saveLibrary={saveLibrary} act={act} onClose={() => setOpen(null)} />}

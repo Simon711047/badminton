@@ -75,31 +75,66 @@ function VersionCard({ store, user, session, library }) {
   );
 }
 
+function ImportSheet({ library, saveLibrary, replace, toast, onClose }) {
+  const [text, setText] = useState('');
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const read = (content) => {
+    try {
+      const parsed = parseImport(content);
+      if (!parsed.library.length && !parsed.session) throw new Error('裡面沒有球員');
+      setError('');
+      setData(parsed);
+    } catch (err) {
+      setError(`無法匯入：${err.message}`);
+    }
+  };
+  const openFile = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) read(await file.text());
+  };
+  const finish = (withSession) => {
+    const merged = mergeLibrary(library, data.library);
+    saveLibrary(merged);
+    if (withSession) replace(data.session, '已匯入球員庫和球局');
+    else toast(`球員庫新增 ${merged.length - library.length} 人`);
+    onClose();
+  };
+  if (data) {
+    const added = mergeLibrary(library, data.library).length - library.length;
+    return (
+      <Sheet title="確認匯入" onClose={onClose}>
+        <p>找到 {data.library.length} 位球員，其中 {added} 位是新的。球員庫只會增加，不會刪除或改掉現有的人。</p>
+        <button className="btn primary wide" onClick={() => finish(false)}>只匯入球員庫</button>
+        {data.session && (
+          <>
+            <button className="btn wide" onClick={() => finish(true)}>球員庫和當天的球局都匯入</button>
+            <p className="muted">匯入球局會取代這裡目前的名單、賽程和繳費狀態。</p>
+          </>
+        )}
+      </Sheet>
+    );
+  }
+  return (
+    <Sheet title="匯入資料" onClose={onClose}>
+      <h3>貼上</h3>
+      <p>在舊網頁按「複製匯出球員庫」，再貼到這裡。也可以直接貼一串名字。</p>
+      <textarea aria-label="貼上球員資料" rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn primary wide" disabled={!text.trim()} onClick={() => read(text)}>讀取</button>
+      <h3>或選擇備份檔</h3>
+      <label className="btn wide file">選擇檔案<input type="file" accept=".json,.txt,application/json,text/plain" onChange={openFile} /></label>
+      {error && <p className="error">{error}</p>}
+    </Sheet>
+  );
+}
+
 export default function GameTab({ session, library, act, saveLibrary, replace, ask, toast, store, user, prefs, setPref, onSignOut, access, onAdmin }) {
   const [asking, setAsking] = useState(false);
+  const [importing, setImporting] = useState(false);
   const { settings } = session;
   const set = (patch) => act((s, t) => S.updateSettings(s, patch, t));
   const started = !!session.startedAt;
-
-  const importFile = async (e) => {
-    const file = e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const data = parseImport(await file.text());
-      const merged = mergeLibrary(library, data.library);
-      const apply = () => {
-        saveLibrary(merged);
-        if (data.session) replace(data.session, '已匯入備份');
-        else toast(`球員庫新增 ${merged.length - library.length} 人`);
-      };
-      if (data.session && session.players.length) {
-        ask({ title: '用備份取代今天的球局？', body: '目前的名單、賽程和繳費狀態會換成備份裡的內容。球員庫只會增加，不會刪除。', action: '取代', danger: true, onYes: apply });
-      } else apply();
-    } catch (err) {
-      toast(`無法匯入：${err.message}`);
-    }
-  };
 
   const exportFile = () => {
     const a = document.createElement('a');
@@ -166,9 +201,10 @@ export default function GameTab({ session, library, act, saveLibrary, replace, a
         <h2>備份</h2>
         <div className="row">
           <button className="btn" onClick={exportFile}>匯出備份</button>
-          <label className="btn file">匯入備份<input type="file" accept=".json,.txt,application/json,text/plain" onChange={importFile} /></label>
+          <button className="btn" onClick={() => setImporting(true)}>匯入資料</button>
         </div>
-        <p className="muted">也可以匯入舊版小程式的 JSON 備份。</p>
+        <p className="muted">可以把舊網頁的球員搬過來。</p>
+        {importing && <ImportSheet library={library} saveLibrary={saveLibrary} replace={replace} toast={toast} onClose={() => setImporting(false)} />}
       </section>
 
       {!__DEMO__ && <VersionCard store={store} user={user} session={session} library={library} />}
