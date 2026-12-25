@@ -1,0 +1,80 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function member() {
+      return get(/databases/$(database)/documents/members/$(request.auth.uid)).data;
+    }
+    // 管理者名單只能在 Firebase 主控台手動建立，網頁上任何人都改不了。
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function isMember() {
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/members/$(request.auth.uid)) && member().status == 'approved');
+    }
+    function canPropose() {
+      return isAdmin() || (isMember() && member().canPropose == true);
+    }
+
+    match /admins/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+    }
+
+    // 註冊：自己只能送出「待審核」的申請。核准、停用和修改權限只有管理者能改。
+    match /members/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'note', 'status', 'canPropose', 'createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 30
+        && request.resource.data.note is string && request.resource.data.note.size() <= 200
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.canPropose == false
+        && request.resource.data.createdAt is int;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'canPropose'])
+        && request.resource.data.status in ['pending', 'approved', 'rejected']
+        && request.resource.data.canPropose is bool;
+      allow delete: if isAdmin();
+    }
+
+    // 每個帳號只能讀寫自己的球員庫和球局，而且要先通過審核。
+    match /users/{uid}/data/{kind} {
+      allow read: if signedIn() && request.auth.uid == uid && isMember();
+      allow write: if signedIn() && request.auth.uid == uid && isMember()
+        && kind in ['library', 'session', 'beta-library', 'beta-session'];
+    }
+
+    // 分享的賽程：知道連結的人可以看，但不能列出所有連結；只有建立者能改。
+    match /shares/{id} {
+      function valid() {
+        return isMember()
+          && request.resource.data.owner == request.auth.uid
+          && request.resource.data.keys().hasOnly(['owner', 'date', 'startedAt', 'names', 'matches', 'plan', 'waiting']);
+      }
+      allow get: if true;
+      allow list: if false;
+      allow create: if valid() && id.size() >= 16;
+      allow update: if valid() && resource.data.owner == request.auth.uid;
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+    }
+
+    // 修改需求：有權限的人可以送出並查看自己的。狀態只由自動改版流程更新。
+    match /requests/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if canPropose()
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'status', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string && request.resource.data.name.size() <= 100
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt is int
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 5
+        && request.resource.data.text.size() <= 1000;
+    }
+  }
+}

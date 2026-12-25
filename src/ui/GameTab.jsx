@@ -1,0 +1,195 @@
+import { useEffect, useState } from 'react';
+import { exportBackup, mergeLibrary, parseImport } from '../lib/backup.js';
+import * as S from '../lib/session.js';
+import { isBeta } from '../lib/store.js';
+import { Segmented, Sheet, Stepper } from './common.jsx';
+
+export const REQUEST_STATUS = { new: '等待處理', working: '修改中', done: '已放上測試版', failed: '沒有完成', rejected: '未處理' };
+
+function Requests({ store, user, onClose }) {
+  const [text, setText] = useState('');
+  const [list, setList] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => store.watchRequests(user.uid, setList, () => setError('讀不到之前的需求，請稍後再試。')), [store, user.uid]);
+  const send = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await store.sendRequest(user, text.trim());
+      setText('');
+    } catch {
+      setError('沒有送出，請確認網路後再試一次。');
+    }
+    setBusy(false);
+  };
+  return (
+    <Sheet title="提出修改" onClose={onClose}>
+      <p>寫下哪裡不好用、希望變成怎樣。送出後會由 Claude 自動修改測試版，通過測試才會放上去。內容和修改紀錄會公開在程式碼網站，請不要寫個人資料。</p>
+      <textarea aria-label="修改內容" rows={5} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder="例如：等候名單的字再大一點" />
+      {error && <p className="error">{error}</p>}
+      <button className="btn primary wide" disabled={busy || text.trim().length < 5} onClick={send}>送出</button>
+      {list.length > 0 && (
+        <>
+          <h3>我提過的</h3>
+          <ul className="requests">
+            {list.map((r) => (
+              <li key={r.id}>
+                <b>{REQUEST_STATUS[r.status] || r.status}</b>
+                <p>{r.text}</p>
+                {r.result && <small>{r.result}</small>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Sheet>
+  );
+}
+
+function VersionCard({ store, user, session, library }) {
+  const [open, setOpen] = useState(false);
+  const other = isBeta ? '穩定版' : '測試版';
+  const leave = (carry) => {
+    if (carry) {
+      const copy = parseImport(exportBackup(library, session));
+      const failed = () => {};
+      store.save(user.uid, 'library', { players: copy.library }, failed, !isBeta);
+      store.save(user.uid, 'session', copy.session, failed, !isBeta);
+    }
+    location.href = isBeta ? '../' : './beta/';
+  };
+  return (
+    <section className="card">
+      <h2>版本 <small>目前是{isBeta ? '測試版' : '穩定版'}</small></h2>
+      <p className="muted">{isBeta ? '測試版會先放上新的修改。不順手時可以隨時換回穩定版。' : '測試版有球友提出的新修改，可以隨時換回來。'}兩個版本的資料分開存。</p>
+      <button className="btn wide" onClick={() => setOpen(true)}>切換到{other}</button>
+      {open && (
+        <Sheet title={`切換到${other}`} onClose={() => setOpen(false)}>
+          <p>要把現在的球員庫和球局一起帶過去嗎？帶過去會取代{other}裡原本的資料。</p>
+          <button className="btn primary wide" onClick={() => leave(true)}>帶資料過去</button>
+          <button className="btn wide" onClick={() => leave(false)}>用{other}原本的資料</button>
+        </Sheet>
+      )}
+    </section>
+  );
+}
+
+export default function GameTab({ session, library, act, saveLibrary, replace, ask, toast, store, user, prefs, setPref, onSignOut, access, onAdmin }) {
+  const [asking, setAsking] = useState(false);
+  const { settings } = session;
+  const set = (patch) => act((s, t) => S.updateSettings(s, patch, t));
+  const started = !!session.startedAt;
+
+  const importFile = async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = parseImport(await file.text());
+      const merged = mergeLibrary(library, data.library);
+      const apply = () => {
+        saveLibrary(merged);
+        if (data.session) replace(data.session, '已匯入備份');
+        else toast(`球員庫新增 ${merged.length - library.length} 人`);
+      };
+      if (data.session && session.players.length) {
+        ask({ title: '用備份取代今天的球局？', body: '目前的名單、賽程和繳費狀態會換成備份裡的內容。球員庫只會增加，不會刪除。', action: '取代', danger: true, onYes: apply });
+      } else apply();
+    } catch (err) {
+      toast(`無法匯入：${err.message}`);
+    }
+  };
+
+  const exportFile = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([exportBackup(library, session)], { type: 'application/json' }));
+    a.download = `badminton-${session.date}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  return (
+    <div className="game">
+      <section className="card">
+        <h2>今天的球局</h2>
+        <Stepper label="場地" value={settings.courts} min={1} max={10} unit="面" onChange={(courts) => set({ courts })} />
+        <Stepper label="每場大約" value={settings.dur} min={5} max={40} unit="分" onChange={(dur) => set({ dur })} />
+        <Stepper label="總時間" value={settings.total} min={30} max={600} step={10} unit="分" onChange={(total) => set({ total })} />
+        {started ? (
+          <p className="muted">{S.clock(session.startedAt)} 開始，預計打到 {S.clock(S.endOf(session))}。</p>
+        ) : (
+          <>
+            <label className="field"><span>日期</span><input type="date" value={session.date} onChange={(e) => e.target.value && set({ date: e.target.value })} /></label>
+            <label className="field"><span>開始時間</span><input type="time" value={settings.start} onChange={(e) => e.target.value && set({ start: e.target.value })} /></label>
+          </>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>晚到的人怎麼排</h2>
+        <Segmented label="晚到的人怎麼排" value={settings.late} options={[['fair', '照在場時間'], ['catchup', '盡量補場次']]} onChange={(late) => set({ late })} />
+        <p className="muted">
+          {settings.late === 'fair'
+            ? '到場後和大家輪流打，晚到的時間不補。例如只來一半的時間，大約打一半的場次。'
+            : '到場後優先上場，盡量追到和大家一樣多。最多連打兩場就會先休息，其他人會等久一點。'}
+        </p>
+      </section>
+
+      <section className="card">
+        <h2>開新的球局</h2>
+        <p className="muted">清空今天的名單、賽程和繳費狀態。球員庫和場地設定會留著。</p>
+        <button
+          className="btn wide"
+          disabled={!session.players.length}
+          onClick={() =>
+            ask({
+              title: '開新的球局？',
+              body: '今天的名單、賽程和繳費狀態會清空。需要留存的話，請先匯出備份。',
+              action: '清空並重新開始',
+              danger: true,
+              onYes: () => replace(S.newSession(settings), '已開新的球局'),
+            })
+          }
+        >
+          開新的球局
+        </button>
+      </section>
+
+      <section className="card">
+        <h2>畫面</h2>
+        <div className="field"><span>版面</span><Segmented label="版面" value={prefs.layout} options={[['auto', '自動'], ['mobile', '手機'], ['desktop', '電腦']]} onChange={(v) => setPref('layout', v)} /></div>
+        <div className="field"><span>顏色</span><Segmented label="顏色" value={prefs.theme} options={[['auto', '自動'], ['light', '淺色'], ['dark', '深色']]} onChange={(v) => setPref('theme', v)} /></div>
+      </section>
+
+      <section className="card">
+        <h2>備份</h2>
+        <div className="row">
+          <button className="btn" onClick={exportFile}>匯出備份</button>
+          <label className="btn file">匯入備份<input type="file" accept=".json,.txt,application/json,text/plain" onChange={importFile} /></label>
+        </div>
+        <p className="muted">也可以匯入舊版小程式的 JSON 備份。</p>
+      </section>
+
+      {!__DEMO__ && <VersionCard store={store} user={user} session={session} library={library} />}
+
+      {store.mode === 'cloud' ? (
+        <section className="card">
+          <h2>帳號 <small>{access.isAdmin ? '管理者' : access.canPropose ? '可以提出修改' : ''}</small></h2>
+          <p>{user.name}{user.email && user.email !== user.name && <><br /><small className="muted">{user.email}</small></>}</p>
+          <div className="row">
+            {access.canPropose && <button className="btn" onClick={() => setAsking(true)}>提出修改</button>}
+            {access.isAdmin && <button className="btn" onClick={onAdmin}>審核申請</button>}
+            <button className="btn" onClick={onSignOut}>登出</button>
+          </div>
+        </section>
+      ) : (
+        <section className="card">
+          <h2>試用模式</h2>
+          <p className="muted">資料只存在這個瀏覽器，沒有登入和分享連結。</p>
+        </section>
+      )}
+      {asking && <Requests store={store} user={user} onClose={() => setAsking(false)} />}
+    </div>
+  );
+}

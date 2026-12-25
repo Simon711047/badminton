@@ -1,0 +1,38 @@
+name: 發布網站
+# 穩定版（main）放在網址根目錄，測試版（beta）放在 /beta/。
+on:
+  push:
+    branches: [main, beta]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main, path: stable, persist-credentials: false }
+      - uses: actions/checkout@v7
+        with: { ref: beta, path: beta, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24 }
+      - name: 測試並建置穩定版
+        working-directory: stable
+        run: npm ci && npm test && npm run build
+      - name: 測試並建置測試版
+        working-directory: beta
+        run: npm ci && npm test && npm run build
+      - run: mkdir site && cp -r stable/dist/. site/ && mkdir site/beta && cp -r beta/dist/. site/beta/
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: site }
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.pages.outputs.page_url }}' }
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5
