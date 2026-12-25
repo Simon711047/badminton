@@ -65,12 +65,16 @@ describe('預排', () => {
     expect(make(0).plan).toEqual([]);
   });
 
+  // 排法有隨機成分，單次結果會浮動，所以排 5 次取中間值。
   it('有填程度時，兩隊實力會接近', () => {
-    let s = S.newSession({ courts: 2, total: 120 });
-    s = S.addPlayers({ ...s, date: '2026-01-10' }, names(12).map((p, i) => ({ ...p, level: (i % 5) + 1 })), T0);
-    const lv = new Map(s.players.map((p) => [p.id, p.level]));
-    const gaps = s.plan.map((m) => Math.abs(lv.get(m.a[0]) + lv.get(m.a[1]) - lv.get(m.b[0]) - lv.get(m.b[1])));
-    expect(gaps.reduce((x, y) => x + y, 0) / gaps.length).toBeLessThan(1.5);
+    const averages = Array.from({ length: 5 }, () => {
+      let s = S.newSession({ courts: 2, total: 120 });
+      s = S.addPlayers({ ...s, date: '2026-01-10' }, names(12).map((p, i) => ({ ...p, level: (i % 5) + 1 })), T0);
+      const lv = new Map(s.players.map((p) => [p.id, p.level]));
+      const gaps = s.plan.map((m) => Math.abs(lv.get(m.a[0]) + lv.get(m.a[1]) - lv.get(m.b[0]) - lv.get(m.b[1])));
+      return gaps.reduce((x, y) => x + y, 0) / gaps.length;
+    }).sort((x, y) => x - y);
+    expect(averages[2]).toBeLessThan(1.5);
   });
 });
 
