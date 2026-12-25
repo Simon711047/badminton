@@ -9,7 +9,7 @@ permissions:
 concurrency:
   group: pages
 jobs:
-  tag:
+  record:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { contents: write }
@@ -19,9 +19,9 @@ jobs:
       - run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          node scripts/versions.mjs tag
+          node scripts/versions.mjs record
   build:
-    needs: tag
+    needs: record
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
