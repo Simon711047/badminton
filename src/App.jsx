@@ -3,6 +3,7 @@ import * as S from './lib/session.js';
 import { isBeta, openStore, prefs as saved } from './lib/store.js';
 import { Confirm, copyText, Icon, Sheet } from './ui/common.jsx';
 import { tokenNotice } from './lib/token.js';
+import { placeOf } from './lib/versions.js';
 import Admin from './ui/Admin.jsx';
 import GameTab from './ui/GameTab.jsx';
 import Login from './ui/Login.jsx';
@@ -13,6 +14,7 @@ import ScheduleTab from './ui/ScheduleTab.jsx';
 import ShareView from './ui/ShareView.jsx';
 
 const TABS = [['game', '球局'], ['roster', '名單'], ['schedule', '賽程'], ['pay', '繳費']];
+const OLD = placeOf(location.pathname).n; // 正在看舊版本時的版本編號
 const shareIdFromUrl = () => location.hash.match(/^#\/s\/([\w=-]+)$/)?.[1] || null;
 const shareLink = (id) => `${location.origin}${location.pathname}#/s/${id}`;
 
@@ -173,7 +175,7 @@ function Workspace({ store, user, access, prefs, setPref }) {
   return (
     <>
       <header className="top">
-        <h1>羽球分隊{isBeta && <span className="beta">測試版</span>}</h1>
+        <h1>羽球分隊{(isBeta || OLD) && <span className="beta">{isBeta ? '測試版' : '穩定版'}{OLD ? ` ${OLD}` : ''}</span>}</h1>
         <button className="icon-btn" onClick={undo} disabled={!history.current.length} aria-label="復原上一步"><Icon name="undo" /></button>
       </header>
       {problem && <p className="problem" role="alert">{problem}<button onClick={() => setProblem('')}>知道了</button></p>}

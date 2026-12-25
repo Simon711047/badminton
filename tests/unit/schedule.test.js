@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Ledger, pickMatch, playersOf } from '../../src/lib/scheduler.js';
 import * as S from '../../src/lib/session.js';
 import { tokenNotice } from '../../src/lib/token.js';
+import { isCurrent, placeOf, versionUrl } from '../../src/lib/versions.js';
 import { exportBackup, mergeLibrary, parseImport } from '../../src/lib/backup.js';
 
 const MIN = 60000;
@@ -298,5 +299,18 @@ describe('權杖到期提醒', () => {
     expect(tokenNotice('2027-12-25', at('2027-12-25'))).toContain('已到期');
     expect(tokenNotice(undefined)).toBe('');
     expect(tokenNotice('abc')).toBe('');
+  });
+});
+
+describe('版本切換', () => {
+  it('網址和版本互相對得起來', () => {
+    for (const root of ['/', '/badminton/']) {
+      for (const v of [{ channel: 'stable', n: 4, latest: true }, { channel: 'stable', n: 2 }, { channel: 'beta', n: 9, latest: true }, { channel: 'beta', n: 3 }]) {
+        const place = placeOf(versionUrl(root, v));
+        expect(place).toEqual({ root, channel: v.channel, n: v.latest ? null : v.n });
+        expect(isCurrent(place, v)).toBe(true);
+        expect(isCurrent(place, { ...v, n: 99, latest: false })).toBe(false);
+      }
+    }
   });
 });
