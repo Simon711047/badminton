@@ -17,8 +17,8 @@ export default defineConfig(({ mode }) => {
         : VitePWA({
             registerType: 'autoUpdate',
             includeAssets: ['icon.svg', 'icon-180.png'],
-            // 穩定版的離線快取不可以攔截測試版的網址
-            workbox: { navigateFallbackDenylist: [/\/beta\//] },
+            // 穩定版的離線快取不可以攔截測試版和舊版本的網址
+            workbox: { navigateFallbackDenylist: [/\/beta\//, /\/v\/\d+\//] },
             manifest: {
               name: '羽球分隊',
               short_name: '羽球排人',
