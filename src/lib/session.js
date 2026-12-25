@@ -255,6 +255,33 @@ export function bench(s) {
   return s.players.filter((p) => p.status === 'here' && !busy.has(p.id));
 }
 
+// 替補後有人總場數差到 2 場以上時，在後面的場次把多的那位換成少的那位，直到差距拉近。
+function even(s, match, plan, free) {
+  let list = [match, ...plan];
+  const all = s.players.filter((p) => p.status === 'here' && (p.arrivedAt == null || p.arrivedAt <= s.startedAt));
+  for (let i = 0; i < s.players.length; i++) {
+    const now = { ...s, plan: list };
+    const counts = gameCounts(now);
+    const total = (p) => counts.get(p.id).total;
+    const ledger = wholeLedger(now);
+    const swaps = all.flatMap((few) =>
+      all.filter((many) => total(many) - total(few) >= 2).flatMap((many) =>
+        list.flatMap((m, k) => {
+          const ids = playersOf(m);
+          const able = k === 0 ? free.has(few.id) : canPlay(few, m.at, m.at + durOf(s));
+          if (!ids.includes(many.id) || ids.includes(few.id) || !able) return [];
+          const close = list.slice(Math.max(0, k - s.settings.courts), k + s.settings.courts + 1).some((x) => playersOf(x).includes(few.id));
+          return [{ k, few, many, cost: meetCost(ledger, m, many.id, few.id) + (close ? 4 : 0) - 20 * (total(many) - total(few)) }];
+        }),
+      ),
+    );
+    const best = cheapest(swaps, (x) => x.cost);
+    if (!best) break;
+    list = list.map((m, k) => (k === best.k ? put(m, best.many.id, best.few.id) : m));
+  }
+  return { match: list[0], plan: list.slice(1) };
+}
+
 // 這面場地接下來打哪一組。照賽程順序；有人還在別面場地打時，先看同一輪的另一組，
 // 再不行就由等候的人先上，並把他之後的一場還給沒上到的人，兩人的場數都不變。
 function takeNext(s, pool, now) {
@@ -266,6 +293,7 @@ function takeNext(s, pool, now) {
   for (const id of missing) {
     const ledger = wholeLedger({ ...s, plan: [match, ...plan] });
     // 還給他的那一場：選兩人對調後重複最少的，盡量不要和他的其他場次連在一起。
+    const counts = gameCounts({ ...s, plan: [match, ...plan] });
     const near = s.settings.courts;
     const nearby = (k) => plan.slice(Math.max(0, k - near), k + near + 1).filter((m) => playersOf(m).includes(id)).length + (k < near ? 1 : 0);
     const giveBack = (y) =>
@@ -278,13 +306,14 @@ function takeNext(s, pool, now) {
       );
     const sub = cheapest(pool.filter((y) => !playersOf(match).includes(y)), (y) => {
       const k = giveBack(y);
-      return meetCost(ledger, match, id, y) + (k === undefined ? 100 : meetCost(ledger, plan[k], y, id));
+      return meetCost(ledger, match, id, y) + (k === undefined ? 100 + 10 * counts.get(y).total : meetCost(ledger, plan[k], y, id));
     });
     if (!sub) return null;
     const k = giveBack(sub);
     match = put(match, id, sub);
     if (k !== undefined) plan = plan.map((m, i) => (i === k ? put(m, sub, id) : m));
   }
+  if (missing.length) ({ match, plan } = even(s, match, plan, free));
   // 換過人的這一組重新分邊，選隊友和對手重複最少的分法。
   const [w, x, y, z] = playersOf(match);
   const ledger = wholeLedger({ ...s, plan });
