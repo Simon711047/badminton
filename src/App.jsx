@@ -3,6 +3,7 @@ import * as S from './lib/session.js';
 import { isBeta, openStore, prefs as saved } from './lib/store.js';
 import { Confirm, copyText, Icon, Sheet } from './ui/common.jsx';
 import { tokenNotice } from './lib/token.js';
+import { watchUpdate } from './lib/update.js';
 import { placeOf } from './lib/versions.js';
 import Admin from './ui/Admin.jsx';
 import GameTab from './ui/GameTab.jsx';
@@ -226,6 +227,8 @@ export default function App() {
   const [shareId, setShareId] = useState(shareIdFromUrl);
   const [failed, setFailed] = useState(false);
   const [prefs, setPref] = usePrefs();
+  const [updated, setUpdated] = useState(false);
+  useEffect(() => watchUpdate(() => setUpdated(true)), []);
 
   useEffect(() => {
     const onHash = () => setShareId(shareIdFromUrl());
@@ -242,5 +245,8 @@ export default function App() {
   else if (user === undefined) body = <div className="empty"><p>載入中…</p></div>;
   else if (!user) body = <Login store={store} />;
   else body = <Gate key={user.uid} store={store} user={user} prefs={prefs} setPref={setPref} />;
-  return <div className="stage"><div className="frame">{body}</div></div>;
+  return <div className="stage"><div className="frame">
+    {updated && <div className="problem update"><span>有新版本，資料會保留。</span><button onClick={() => location.reload()}>更新</button></div>}
+    {body}
+  </div></div>;
 }
