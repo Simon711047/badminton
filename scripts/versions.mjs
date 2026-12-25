@@ -38,7 +38,8 @@ function push(name, note, ref) {
 function tag(channel, ref) {
   const [last] = tags(channel);
   if (last && !git('diff', '--name-only', last.name, ref, '--', ...APP)) return;
-  let note = git('log', '-1', '--format=%s', ref).replace(/^測試版：/, '');
+  const changes = last ? lines(git('log', '--no-merges', '--format=%s', `${last.name}..${ref}`, '--', ...APP)) : [];
+  let note = (changes.length ? changes : [git('log', '-1', '--format=%s', ref)]).map((s) => s.replace(/^測試版：/, '')).join('；');
   if (channel === 'stable') {
     // 穩定版的說明，列出這次一起升上來的測試版修改
     const merged = lines(git('tag', '-l', 'beta-*', '--merged', ref, ...(last ? ['--no-merged', last.name] : []), '--format=%(contents:subject)'));
