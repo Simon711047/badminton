@@ -1,5 +1,5 @@
-// 版本歷史。每個版本是一個標籤：stable-1、stable-2…（穩定版）和 beta-1、beta-2…（測試版）。
-// 用法：node scripts/versions.mjs tag            main 或 beta 的畫面程式有變動時，加上新的版本標籤
+// 版本歷史，記在 versions 分支的 versions.json。穩定版和測試版各自從第 1 版開始編號。
+// 用法：node scripts/versions.mjs record         main 或 beta 的畫面程式有變動時，記下新的版本
 //       node scripts/versions.mjs build <site>   把舊版本建置到 <site>/v/編號/ 和 <site>/beta/v/編號/，並寫出 versions.json
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -7,55 +7,70 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const KEEP = 10; // 每種版本在網站上保留最近幾個，更早的仍留在標籤裡
+const KEEP = 10; // 每種版本在網站上保留最近幾個，更早的仍留在紀錄裡
 const APP = ['src', 'public', 'index.html', 'package-lock.json'];
-// 開始記錄版本之前就有的版本，第一次執行時補上標籤
+// 開始記錄之前就有的版本
 const EARLY = [
-  ['stable-1', '3729c5f', '新版網站上線'],
-  ['beta-1', '3729c5f', '新版網站上線'],
-  ['beta-2', '02bb86d', '重複的對手和隊友盡量隔一小時以上'],
-  ['beta-3', '6395d6a', 'Claude 權杖快到期時提醒管理者'],
+  { channel: 'stable', n: 1, sha: '3729c5f', date: '2026-12-25T10:42:24Z', note: '新版網站上線' },
+  { channel: 'beta', n: 1, sha: '3729c5f', date: '2026-12-25T10:42:24Z', note: '新版網站上線' },
+  { channel: 'beta', n: 2, sha: '02bb86d', date: '2026-12-25T10:58:11Z', note: '重複的對手和隊友盡量隔一小時以上' },
+  { channel: 'beta', n: 3, sha: '6395d6a', date: '2026-12-25T11:18:03Z', note: 'Claude 權杖快到期時提醒管理者' },
 ];
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const lines = (text) => text.split('\n').filter(Boolean);
 const run = (cwd, cmd, ...args) => execFileSync(cmd, args, { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
 
-const tags = (channel) =>
-  lines(git('tag', '-l', `${channel}-*`, '--format=%(refname:short)%09%(taggerdate:iso-strict)%09%(contents:subject)'))
-    .map((line) => {
-      const [name, date, note] = line.split('\t');
-      return { name, channel, n: Number(name.slice(channel.length + 1)), date, note };
-    })
-    .filter((v) => Number.isInteger(v.n))
-    .sort((a, b) => b.n - a.n);
+const BRANCH = 'versions';
+const started = () => git('branch', '-r', '--list', `origin/${BRANCH}`) !== '';
+const load = () => (started() ? JSON.parse(git('show', `origin/${BRANCH}:versions.json`)) : EARLY);
+const of = (all, channel) => all.filter((v) => v.channel === channel).sort((a, b) => b.n - a.n);
+const isIn = (sha, ref) => {
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', sha, ref]);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
-function push(name, note, ref) {
-  git('tag', '-a', name, '-m', note, ref);
-  git('push', 'origin', `refs/tags/${name}`);
-  console.log(`新增 ${name}：${note}`);
-}
-
-function tag(channel, ref) {
-  const [last] = tags(channel);
-  if (last && !git('diff', '--name-only', last.name, ref, '--', ...APP)) return;
-  let note = git('log', '-1', '--format=%s', ref).replace(/^測試版：/, '');
+function next(all, channel, ref) {
+  const [last] = of(all, channel);
+  if (last && !git('diff', '--name-only', last.sha, ref, '--', ...APP)) return [];
+  const changes = last ? lines(git('log', '--no-merges', '--format=%s', `${last.sha}..${ref}`, '--', ...APP)) : [];
+  let notes = (changes.length ? changes : [git('log', '-1', '--format=%s', ref)]).map((s) => s.replace(/^測試版：/, ''));
   if (channel === 'stable') {
     // 穩定版的說明，列出這次一起升上來的測試版修改
-    const merged = lines(git('tag', '-l', 'beta-*', '--merged', ref, ...(last ? ['--no-merged', last.name] : []), '--format=%(contents:subject)'));
-    if (merged.length) note = merged.join('；');
+    const merged = of(all, 'beta').filter((v) => isIn(v.sha, ref) && !(last && isIn(v.sha, last.sha)));
+    if (merged.length) notes = merged.map((v) => v.note);
   }
-  push(`${channel}-${(last?.n || 0) + 1}`, note.slice(0, 300), ref);
+  return [{ channel, n: (last?.n || 0) + 1, sha: git('rev-parse', ref), date: new Date().toISOString(), note: notes.join('；').slice(0, 300) }];
+}
+
+function record() {
+  const before = load();
+  const all = [...before];
+  all.push(...next(all, 'beta', 'origin/beta'));
+  all.push(...next(all, 'stable', 'origin/main'));
+  if (started() && all.length === before.length) return console.log('沒有新的版本');
+  const input = (args, text) => execFileSync('git', args, { encoding: 'utf8', input: text }).trim();
+  const blob = input(['hash-object', '-w', '--stdin'], `${JSON.stringify(all, null, 2)}\n`);
+  const tree = input(['mktree'], `100644 blob ${blob}\tversions.json\n`);
+  const commit = git('commit-tree', tree, ...(started() ? ['-p', `origin/${BRANCH}`] : []), '-m', '更新版本紀錄');
+  git('push', 'origin', `${commit}:refs/heads/${BRANCH}`);
+  all.slice(before.length).forEach((v) => console.log(`新增 ${v.channel} 第 ${v.n} 版：${v.note}`));
 }
 
 function build(site) {
   const work = mkdtempSync(join(tmpdir(), 'versions-'));
   const list = [];
+  const all = load();
   for (const [channel, base] of [['stable', ''], ['beta', 'beta/']]) {
-    tags(channel).slice(0, KEEP).forEach(({ name, ...version }, i) => {
+    of(all, channel).slice(0, KEEP).forEach(({ sha, ...version }, i) => {
+      const name = `${channel}-${version.n}`;
       if (i > 0) {
         try {
           const dir = join(work, name);
-          git('worktree', 'add', '--detach', dir, name);
+          git('worktree', 'add', '--detach', dir, sha);
           const deps = join(work, createHash('sha256').update(readFileSync(join(dir, 'package-lock.json'))).digest('hex').slice(0, 16));
           if (!existsSync(join(deps, 'node_modules'))) {
             mkdirSync(deps, { recursive: true });
@@ -85,12 +100,10 @@ function build(site) {
 }
 
 const [command, site] = process.argv.slice(2);
-if (command === 'tag') {
-  if (!git('tag', '-l', 'stable-*', 'beta-*')) for (const [name, ref, note] of EARLY) push(name, note, ref);
-  tag('beta', 'origin/beta');
-  tag('stable', 'origin/main');
+if (command === 'record') {
+  record();
 } else if (command === 'build' && site) {
   build(resolve(site));
 } else {
-  throw new Error('用法：tag 或 build <site>');
+  throw new Error('用法：record 或 build <site>');
 }

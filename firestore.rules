@@ -63,9 +63,9 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.owner == request.auth.uid;
     }
 
-    // 修改需求：有權限的人可以送出並查看自己的。狀態只由自動改版流程更新。
+    // 修改需求：核准過的帳號都看得到所有人的需求，有權限的人可以送出。狀態只由自動改版流程更新。
     match /requests/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if isMember();
       allow create: if canPropose()
         && request.resource.data.keys().hasOnly(['uid', 'name', 'text', 'status', 'createdAt'])
         && request.resource.data.uid == request.auth.uid

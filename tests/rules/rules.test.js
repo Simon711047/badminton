@@ -104,11 +104,15 @@ describe('修改需求', () => {
     await assertSucceeds(addDoc(collection(as('boss'), 'requests'), request('boss')));
     for (const uid of ['bob', 'new', 'bad']) await assertFails(addDoc(collection(as(uid), 'requests'), request(uid)));
   });
-  it('看得到自己的，看不到別人的；管理者看得到全部', async () => {
+  it('核准過的帳號看得到所有人的，待審核、停用和沒登入的人看不到', async () => {
     const ref = await addDoc(collection(as('amy'), 'requests'), request('amy'));
     await assertSucceeds(getDocs(query(collection(as('amy'), 'requests'), where('uid', '==', 'amy'))));
-    await assertFails(getDoc(doc(as('bob'), 'requests', ref.id)));
-    await assertSucceeds(getDocs(collection(as('boss'), 'requests')));
+    await assertSucceeds(getDoc(doc(as('bob'), 'requests', ref.id)));
+    for (const uid of ['boss', 'amy', 'bob']) await assertSucceeds(getDocs(collection(as(uid), 'requests')));
+    for (const db of [as('new'), as('bad'), guest()]) {
+      await assertFails(getDocs(collection(db, 'requests')));
+      await assertFails(getDoc(doc(db, 'requests', ref.id)));
+    }
   });
   it('不能冒名、自改狀態或送出過長內容', async () => {
     const box = collection(as('amy'), 'requests');
