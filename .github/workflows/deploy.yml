@@ -12,6 +12,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      VITE_CLAUDE_TOKEN_EXPIRES: ${{ vars.CLAUDE_TOKEN_EXPIRES }}
     steps:
       - uses: actions/checkout@v7
         with: { ref: main, path: stable, persist-credentials: false }

@@ -35,6 +35,9 @@
    - `CLAUDE_CODE_OAUTH_TOKEN`：第 1 步的權杖
    - `FIREBASE_SERVICE_ACCOUNT`：第 2 步 JSON 檔的完整內容
 4. 同一頁的 Variables 新增 `AUTO_CHANGE`，值為 `on`。刪掉或改成其他值就會停止自動改版。
+5. 再新增 `CLAUDE_TOKEN_EXPIRES`，值為權杖的到期日，例如 `2027-12-25`。到期前 30 天起，審核申請頁會提醒管理者。
+
+權杖一年到期。更新時重做第 1 步，換掉 `CLAUDE_CODE_OAUTH_TOKEN`，把 `CLAUDE_TOKEN_EXPIRES` 改成新的到期日，再到 Actions 執行一次「發布網站」。
 
 權杖和金鑰只能貼在 Secrets，不要放進程式碼、聊天或信件。
 

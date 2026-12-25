@@ -36,6 +36,7 @@ jobs:
     outputs:
       done: ${{ steps.result.outputs.done }}
       summary: ${{ steps.result.outputs.summary }}
+      reason: ${{ steps.reason.outputs.reason }}
     steps:
       - uses: actions/checkout@v7
         with: { ref: beta, persist-credentials: false }
@@ -62,6 +63,12 @@ jobs:
             --allowedTools "Read,Edit,Write,Glob,Grep"
             --disallowedTools "Bash,WebFetch,WebSearch,Task,Agent"
             --json-schema '{"type":"object","properties":{"done":{"type":"boolean"},"summary":{"type":"string"}},"required":["done","summary"]}'
+      - id: reason
+        name: 記下 Claude 沒有執行成功的原因
+        if: failure() && steps.claude.outputs.execution_file != ''
+        env:
+          LOG: ${{ steps.claude.outputs.execution_file }}
+        run: echo "reason=$(jq -r '[.[] | select(.type == "assistant") | .error // empty] | last // "" | select(test("^[a-z_]*$"))' "$LOG")" >> "$GITHUB_OUTPUT"
       - id: result
         name: 整理結果並確認修改裡沒有密鑰
         env:
@@ -153,9 +160,14 @@ jobs:
           ID: ${{ needs.claim.outputs.id }}
           DONE: ${{ needs.change.outputs.done }}
           SUMMARY: ${{ needs.change.outputs.summary }}
+          REASON: ${{ needs.change.outputs.reason }}
+          CHANGED: ${{ needs.change.result }}
           PUBLISHED: ${{ needs.publish.result }}
         run: |
           if [ "$PUBLISHED" = success ]; then node scripts/requests.mjs finish "$ID" done "$SUMMARY"
           elif [ "$DONE" = false ]; then node scripts/requests.mjs finish "$ID" failed "$SUMMARY"
+          elif [ "$REASON" = authentication_failed ]; then node scripts/requests.mjs finish "$ID" failed 'Claude 的權杖已過期或失效，自動改版暫時停擺。請管理者更新權杖後再送一次。'
+          elif [ "$REASON" = rate_limit ]; then node scripts/requests.mjs finish "$ID" failed 'Claude 的使用額度暫時用完了，請晚一點再送一次。'
+          elif [ "$CHANGED" != success ]; then node scripts/requests.mjs finish "$ID" failed '自動改版沒有順利執行，測試版維持原樣。請再送一次，還是不行請告訴管理者。'
           else node scripts/requests.mjs finish "$ID" failed '修改沒有通過自動檢查，測試版維持原樣。可以換個說法再送一次。'
           fi
