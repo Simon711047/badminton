@@ -5,7 +5,7 @@ import { isBeta } from '../lib/store.js';
 import { isCurrent, placeOf, versionUrl } from '../lib/versions.js';
 import { Segmented, Sheet, Stepper } from './common.jsx';
 
-export const REQUEST_STATUS = { new: '等待處理', working: '修改中', done: '已放上測試版', failed: '沒有完成', rejected: '未處理' };
+export const REQUEST_STATUS = { new: '等待處理', working: '修改中', done: '已放上測試版', failed: '沒有修改', rejected: '未處理' };
 
 function Requests({ store, user, onClose }) {
   const [text, setText] = useState('');
