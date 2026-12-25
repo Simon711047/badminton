@@ -231,11 +231,13 @@ export function updateSettings(s, patch, now) {
   if (!s.startedAt) return rebuild(next, now);
   if (!['courts', 'total', 'dur'].some((k) => k in patch)) return next;
   // 開打後改場地數或時間：已排好的照舊，多的接在後面，少的從最後面拿掉。
+  // 使用者自己加的輪數也保留。
   const begun = s.matches.length;
   const half = begun % s.settings.courts;
-  const left =
-    Math.max(0, roundsOf(next) - Math.ceil(begun / s.settings.courts)) * next.settings.courts +
-    (half ? Math.min(next.settings.courts, s.settings.courts - half) : 0);
+  const slots = (x) =>
+    Math.max(0, roundsOf(x) - Math.ceil(begun / s.settings.courts)) * x.settings.courts +
+    (half ? Math.min(x.settings.courts, s.settings.courts - half) : 0);
+  const left = Math.max(0, slots(next) + s.plan.length - slots(s));
   const plan = left > s.plan.length ? build(next, now, s.plan.map((_, i) => i), left, true) : s.plan.slice(0, left);
   return retime({ ...next, plan }, now);
 }
@@ -333,6 +335,23 @@ export function finishMatches(s, ids, now, stop = false) {
   done
     .filter((m) => !stop && m.court <= s.settings.courts)
     .forEach((m) => next.plan.length && (next = sendOn(next, m.court, now)));
+  return retime(next, now);
+}
+
+/** 照目前進度，排好的都打完後，剩下的時間還夠打幾輪。 */
+export function spareRounds(s, now) {
+  if (!s.startedAt) return 0;
+  const ends = [now, ...liveMatches(s).map((m) => Math.max(m.startedAt + durOf(s), now)), ...retime(s, now).plan.map((m) => m.at + durOf(s))];
+  return Math.max(0, Math.floor((endOf(s) - Math.max(...ends)) / durOf(s)));
+}
+
+/** 在最後面多排一輪，前面排好的不動。有空著的場地就直接上場。 */
+export function addRound(s, now) {
+  const size = Math.max(1, Math.min(s.settings.courts, Math.floor(s.players.filter((p) => p.status === 'here').length / 4)));
+  const more = size - ((s.matches.length + s.plan.length) % size);
+  const keep = s.plan.map((_, i) => i);
+  let next = { ...s, plan: build(s, now, keep, s.plan.length + more, true) };
+  idleCourts(next).forEach((c) => next.plan.length && (next = sendOn(next, c, now)));
   return retime(next, now);
 }
 

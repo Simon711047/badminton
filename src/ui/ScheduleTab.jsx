@@ -74,6 +74,8 @@ export default function ScheduleTab({ session, act, tell, toast, go, onShare, on
     .sort((x, y) => y.wait - x.wait);
   const lateOnes = session.players.filter((p) => p.status === 'late').sort((x, y) => (x.eta || 0) - (y.eta || 0));
   const last = !session.plan.length;
+  const spare = S.spareRounds(session, now);
+  const addRound = () => act(S.addRound, `已加一輪，共 ${S.roundList(session).length + 1} 輪`);
   const over = session.startedAt && now >= S.endOf(session);
   const alarm = S.longWait(session);
   const here = session.players.filter((p) => p.status === 'here').length;
@@ -92,8 +94,7 @@ export default function ScheduleTab({ session, act, tell, toast, go, onShare, on
       onYes: run,
     });
   };
-  const { drag, ghost, grip } = useDrag({
-    onTap: (from) => setMoving(planTarget(from)),
+  const { drag, ghost, card } = useDrag({
     onDrop: (from, to) => {
       const toLive = to.startsWith('live-');
       const target = toLive ? { kind: 'live', matchId: to.slice(5) } : planTarget(to);
@@ -166,7 +167,7 @@ export default function ScheduleTab({ session, act, tell, toast, go, onShare, on
       {!session.startedAt ? (
         <section className="kickoff">
           <p>
-            {S.clock(S.beginOf(session))} 開始，{session.settings.courts} 面場地，共 {S.roundList(session).length} 輪、{session.plan.length} 場。點名字可以換人，拖左邊的把手可以整組對調。
+            {S.clock(S.beginOf(session))} 開始，{session.settings.courts} 面場地，共 {S.roundList(session).length} 輪、{session.plan.length} 場。點名字可以換人，按住一組拖到另一組上可以對調。
           </p>
           <button className="btn primary big" disabled={here < 4} onClick={() => act(S.startSession, '開始打球')}>
             開始打球
@@ -209,6 +210,12 @@ export default function ScheduleTab({ session, act, tell, toast, go, onShare, on
               {last ? '所有場地都打完了' : '所有場地同時換場'}
             </button>
           )}
+          {spare > 0 && session.plan.length <= session.settings.courts && (
+            <div className="notice">
+              <p>進度比預計快，剩下的時間還可以再打 {spare} 輪。</p>
+              <button className="btn wide" onClick={addRound}>＋ 加一輪</button>
+            </div>
+          )}
           {!last && <p className="up-next"><b>下一組</b>{line(session.plan[0], name)}</p>}
           <section>
             <h2>等候中 <small>{waiting.length} 人</small></h2>
@@ -235,16 +242,18 @@ export default function ScheduleTab({ session, act, tell, toast, go, onShare, on
             pick={(x) => pick({ kind: 'plan', index: x.index })}
             groupId={(x) => (x.state === 'plan' ? `plan-${x.index}` : undefined)}
             classOf={(x) => (x.state === 'plan' ? dragClass(`plan-${x.index}`) : '')}
+            card={(x) => (x.state === 'plan' ? card(`plan-${x.index}`, line(x.match, name)) : undefined)}
             grip={(x) => (
               <button
                 className="grip"
                 aria-label={`場地 ${x.match.court} 這組和別組對調`}
-                {...grip(`plan-${x.index}`, line(x.match, name))}
+                onClick={() => setMoving({ kind: 'plan', index: x.index })}
               >
                 <Icon name="grip" />
               </button>
             )}
           />
+          {session.startedAt && <button className="btn wide add-round" onClick={addRound}>＋ 最後面加一輪</button>}
         </section>
       )}
       {drag && createPortal(<div className="ghost" ref={ghost}><span>{drag.label}</span></div>, document.body)}

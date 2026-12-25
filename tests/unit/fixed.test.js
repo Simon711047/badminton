@@ -91,6 +91,23 @@ describe('固定賽程', () => {
     expect(keys(less.plan)).toEqual(keys(s.plan).slice(0, s.plan.length - 4));
   });
 
+  it('打得比較快：提示還能打幾輪，加一輪只接在最後面，場次少的人先排', () => {
+    let s = S.startSession(make(10), T0);
+    expect(S.spareRounds(s, T0)).toBe(0);
+    for (let i = 1; i <= 11; i++) s = finishAll(s, T0 + i * 8 * MIN);
+    const now = T0 + 88 * MIN;
+    expect(S.spareRounds(s, now)).toBe(2);
+    const more = S.addRound(s, now);
+    expect(S.roundList(more)).toHaveLength(13);
+    expect(keys(more.plan).slice(0, s.plan.length)).toEqual(keys(s.plan));
+    const counts = [...S.gameCounts(more).values()].map((c) => c.total);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+    s = finishAll(s, now + 8 * MIN);
+    expect(S.liveMatches(s)).toHaveLength(0);
+    expect(S.liveMatches(S.addRound(s, now + 8 * MIN))).toHaveLength(2);
+    expect(S.updateSettings(more, { total: 130 }, now).plan).toHaveLength(more.plan.length + 2);
+  });
+
   it('換一個人只動那一場，連打時會提醒', () => {
     const s = S.startSession(make(16), T0);
     const out = s.plan[4].a[0];
