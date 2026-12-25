@@ -243,3 +243,9 @@ input[type='checkbox'] { min-height: 0; width: 24px; height: 24px; accent-color:
 @container frame (min-width: 820px) {
   main.plain { padding-left: 28px; }
 }
+
+@container frame (max-width: 350px) {
+  .toolbar { gap: 6px; }
+  .toolbar .btn { padding-inline: 5px; font-size: 0.86rem; }
+  .team > * { padding-inline: 4px; font-size: 1.05rem; }
+}

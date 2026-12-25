@@ -34,12 +34,23 @@ const read = (doc) => {
   for (const [k, v] of Object.entries(doc.fields || {})) out[k] = 'integerValue' in v ? Number(v.integerValue) : Object.values(v)[0];
   return out;
 };
-const patch = (id, data, updateTime) => {
-  const fields = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === 'number' ? { integerValue: String(v) } : { stringValue: v }]));
-  const query = Object.keys(data).map((k) => `updateMask.fieldPaths=${k}`);
-  query.push(updateTime ? `currentDocument.updateTime=${encodeURIComponent(updateTime)}` : 'currentDocument.exists=true');
-  return call(`/requests/${encodeURIComponent(id)}?${query.join('&')}`, { method: 'PATCH', body: JSON.stringify({ fields }) });
-};
+// 帶上 updateTime 時，資料在讀取後被別人改過就不會寫入，避免同一筆被領兩次。
+const patch = (id, data, updateTime) =>
+  call(':commit', {
+    method: 'POST',
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: `projects/${account.project_id}/databases/(default)/documents/requests/${id}`,
+            fields: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, typeof v === 'number' ? { integerValue: String(v) } : { stringValue: v }])),
+          },
+          updateMask: { fieldPaths: Object.keys(data) },
+          currentDocument: updateTime ? { updateTime } : { exists: true },
+        },
+      ],
+    }),
+  });
 async function allRequests() {
   const list = [];
   let page = '';
