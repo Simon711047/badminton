@@ -1,6 +1,6 @@
 // 匯入與匯出。支援新版備份、舊版小程式的 JSON，以及直接貼上的名字。
 import { playersOf } from './scheduler.js';
-import { atTime, cleanName, nameTaken, newId, newSession, refresh, today, toRosterPlayer } from './session.js';
+import { atTime, cleanName, nameTaken, newId, newSession, reshuffle, today, toRosterPlayer } from './session.js';
 
 const asType = (t) => (t === 'rent' ? 'rent' : 'dropin');
 const asLevel = (l) => (Number.isInteger(l) && l >= 1 && l <= 5 ? l : null);
@@ -90,7 +90,7 @@ export function parseImport(text) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(raw.date)) session.date = raw.date;
     session.startedAt = time(raw.startedAt);
     session.pace = Number.isFinite(raw.pace) ? raw.pace : 0;
-    return { library, session: refresh(session, Date.now()) };
+    return { library, session: reshuffle(session, Date.now()) };
   }
   if (Array.isArray(data?.playerNames)) {
     // 舊版小程式：08:00 開始、每場 10 分鐘。只保留已完結的場次，其餘重新排。
@@ -109,7 +109,7 @@ export function parseImport(text) {
       session.pace = share * session.matches.length;
       session.players = session.players.map((p) => ({ ...p, credit: session.pace }));
     }
-    return { library, session: refresh(session, Date.now()) };
+    return { library, session: reshuffle(session, Date.now()) };
   }
   throw new Error('認不出這個檔案的格式');
 }

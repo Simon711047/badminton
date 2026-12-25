@@ -94,7 +94,22 @@ function Workspace({ store, user, access, prefs, setPref }) {
     if (next === before) return;
     history.current = [...history.current.slice(-19), before];
     commit(next);
-    if (message) setToast({ text: message, undo: true });
+    const text = typeof message === 'function' ? message(before, next) : message;
+    if (text) setToast({ text, undo: true });
+  };
+
+  // 名單變動會動到還沒開打的場次時，先說會改幾場，確定了才改。
+  const tell = (change, message) => {
+    const before = latest.current;
+    const next = change(before, Date.now());
+    const changed = before.startedAt ? S.changedAhead(before, next) : 0;
+    if (!changed) return act((s, t) => (s === before ? next : change(s, t)), message);
+    return setConfirm({
+      title: `接下來有 ${changed} 場會調整`,
+      body: '打完和正在打的場次不會變，其他還沒開打的場次也照舊。',
+      action: '調整',
+      onYes: () => (latest.current === before ? act(() => next, message) : tell(change, message)),
+    });
   };
 
   const undo = () => {
@@ -163,7 +178,7 @@ function Workspace({ store, user, access, prefs, setPref }) {
   };
 
   const shared = {
-    session, library, act, saveLibrary, ask: setConfirm, toast: say, store, user, access, prefs, setPref,
+    session, library, act, tell, saveLibrary, ask: setConfirm, toast: say, store, user, access, prefs, setPref,
     onAdmin: () => setAdmin(true), go: setTab, onShare: share, onSignOut: signOut,
     onLine: async () => say((await copyText(S.lineText(session, session.shareId && shareLink(session.shareId)))) ? '已複製，可以貼到 LINE' : '複製失敗'),
     replace: (next, message) => act(() => ({ ...next, shareId: latest.current.shareId }), message),

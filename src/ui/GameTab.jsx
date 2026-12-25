@@ -190,7 +190,11 @@ export default function GameTab({ session, library, act, saveLibrary, replace, a
   const [asking, setAsking] = useState(false);
   const [importing, setImporting] = useState(false);
   const { settings } = session;
-  const set = (patch) => act((s, t) => S.updateSettings(s, patch, t));
+  const set = (patch) =>
+    act(
+      (s, t) => S.updateSettings(s, patch, t),
+      (before, after) => (before.startedAt && before.plan.length !== after.plan.length ? `接下來改為 ${after.plan.length} 場，前面排好的不變` : ''),
+    );
   const started = !!session.startedAt;
 
   const exportFile = () => {

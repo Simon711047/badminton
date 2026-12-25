@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { clock } from '../lib/session.js';
 import { useNow } from './common.jsx';
 import Court from './Court.jsx';
+import Rounds from './Rounds.jsx';
 
 // 球友從連結看到的畫面：只能看，不用登入，會自動更新。
 export default function ShareView({ store, id }) {
@@ -18,7 +19,6 @@ export default function ShareView({ store, id }) {
   const name = (x) => view.names[x] || '（已移除）';
   const has = (m) => mine && [...m.a, ...m.b].includes(mine);
   const live = view.matches.filter((m) => m.endedAt == null).sort((x, y) => x.court - y.court);
-  const done = view.matches.filter((m) => m.endedAt != null).sort((x, y) => y.endedAt - x.endedAt);
   const next = mine && view.plan.find(has);
   return (
     <div className="schedule shared">
@@ -45,28 +45,11 @@ export default function ShareView({ store, id }) {
           ))}
         </div>
       )}
-      {view.plan.length > 0 && (
+      {view.plan.length + view.matches.length > 0 && (
         <section>
-          <h2>{live.length ? '接下來' : '預排'} <small>時間為預估</small></h2>
-          <ol className="plan">
-            {view.plan.map((m, i) => (
-              <li key={i} className={has(m) ? 'me' : ''}>
-                <div className="when"><b>{clock(m.at)}</b><span>場地 {m.court}</span></div>
-                <Court small match={m} name={name} />
-              </li>
-            ))}
-          </ol>
+          <h2>全部賽程 <small>還沒打的時間為預估</small></h2>
+          <Rounds view={view} name={name} started={!!view.startedAt} classOf={(x) => (has(x.match) ? 'me' : '')} />
         </section>
-      )}
-      {done.length > 0 && (
-        <details>
-          <summary>已打完 {done.length} 場</summary>
-          <ol className="plan done">
-            {done.map((m, i) => (
-              <li key={i}><div className="when"><b>{clock(m.startedAt)}</b><span>場地 {m.court}</span></div><Court small match={m} name={name} /></li>
-            ))}
-          </ol>
-        </details>
       )}
     </div>
   );

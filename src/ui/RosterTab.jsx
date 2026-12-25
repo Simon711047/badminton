@@ -102,7 +102,7 @@ function EntrySheet({ entry, library, saveLibrary, act, onClose }) {
   );
 }
 
-export default function RosterTab({ session, library, act, saveLibrary, toast }) {
+export default function RosterTab({ session, library, act, tell, saveLibrary, toast }) {
   const [view, setView] = useState('today');
   const [sort, setSort] = useState('added');
   const [text, setText] = useState('');
@@ -114,7 +114,7 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
   const inToday = new Set(session.players.map((p) => p.name));
   const rest = library.filter((p) => !inToday.has(p.name));
   const rents = rest.filter((p) => p.type === 'rent');
-  const add = (people, msg) => act((s, t) => S.addPlayers(s, people, t), msg);
+  const add = (people, msg) => tell((s, t) => S.addPlayers(s, people, t), msg);
 
   const submit = (e) => {
     e.preventDefault();
@@ -227,7 +227,7 @@ export default function RosterTab({ session, library, act, saveLibrary, toast })
           )}
         </Sheet>
       )}
-      {current && view === 'today' && <PlayerSheet session={session} player={current} act={act} onClose={() => setOpen(null)} />}
+      {current && view === 'today' && <PlayerSheet session={session} player={current} act={tell} onClose={() => setOpen(null)} />}
       {current && view === 'library' && <EntrySheet entry={current} library={library} saveLibrary={saveLibrary} act={act} onClose={() => setOpen(null)} />}
     </div>
   );

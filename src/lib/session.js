@@ -1,5 +1,5 @@
 // 球局狀態的所有變更。每個函式都回傳新的 session，不修改傳入的物件。
-import { buildPlan, DEFAULT_LEVEL, Ledger, playersOf, resolveMatch } from './scheduler.js';
+import { buildPlan, canPlay, DEFAULT_LEVEL, Ledger, pairKey, playersOf, resolveMatch } from './scheduler.js';
 
 const MIN = 60000;
 
@@ -46,27 +46,108 @@ export function timeInSession(s, hhmm) {
 }
 
 // ---- 預排 ----
+//
+// 開打前：名單或設定一有變動就整份重排，手動調整過的保留。
+// 開打後：賽程固定，打完一場就往下推進。有人不能上時只換掉那個人；
+//         有新的人加入時，才重排還沒開打的部分，下一組不動。
 
-function replan(s, now, keep) {
-  const at = s.startedAt ? now : beginOf(s);
-  return buildPlan(s, { now: at, begin: beginOf(s), end: endOf(s), keep });
+const durOf = (s) => s.settings.dur * MIN;
+export const roundsOf = (s) => Math.floor(s.settings.total / s.settings.dur);
+
+// 各場地下一次空出來的時間（預估）
+const nextFree = (s, now) =>
+  Array.from({ length: s.settings.courts }, (_, i) => {
+    const m = liveMatches(s).find((x) => x.court === i + 1);
+    return { court: i + 1, free: m ? Math.max(m.startedAt + durOf(s), now) : now };
+  });
+
+function build(s, now, keep, limit = Infinity, fixed = false) {
+  const begin = beginOf(s);
+  if (!s.startedAt) return buildPlan(s, { now: begin, begin, end: begin + roundsOf(s) * durOf(s), keep }).plan;
+  if (limit <= 0) return [];
+  const free = Math.max(...nextFree(s, now).map((c) => c.free));
+  const end = free + Math.ceil(limit / s.settings.courts) * durOf(s);
+  return buildPlan(s, { now, begin, end, keep, limit, fixed }).plan;
 }
 
-// keepNext：保留接下來幾組。手動調整過的一律保留。
-export function refresh(s, now, keepNext = 0) {
-  const keep = s.plan.map((_, i) => i).filter((i) => i < keepNext || s.plan[i].pinned);
-  return { ...s, plan: replan(s, now, keep).plan };
+// 只更新預估的時間和場地，組合不變。
+function retime(s, now) {
+  if (!s.startedAt) return s;
+  const courts = nextFree(s, now);
+  const until = new Map(liveMatches(s).flatMap((m) => playersOf(m).map((id) => [id, Math.max(m.startedAt + durOf(s), now)])));
+  const plan = s.plan.map((m) => {
+    const c = courts.sort((x, y) => x.free - y.free || x.court - y.court)[0];
+    const at = Math.max(c.free, ...playersOf(m).map((id) => until.get(id) || 0));
+    c.free = at + durOf(s);
+    playersOf(m).forEach((id) => until.set(id, c.free));
+    return { ...m, court: c.court, at };
+  });
+  return { ...s, plan };
 }
 
-// 換場後盡量維持原本公布的順序；如果重排後面的場次會更公平、更少重複，就只保留下一組。
-function settle(s, now) {
-  const all = replan(s, now, s.plan.map((_, i) => i));
-  const pinned = s.plan.map((_, i) => i).filter((i) => i < 1 || s.plan[i].pinned);
-  const fresh = replan(s, now, pinned);
-  return { ...s, plan: fresh.score < all.score - 5 ? fresh.plan : all.plan };
+const pinned = (s) => s.plan.map((_, i) => i).filter((i) => s.plan[i].pinned);
+
+// 還沒開打的部分重排。開打後下一組不動，場數維持原本排好的份量。
+function rebuild(s, now, keep = [0, ...pinned(s)]) {
+  if (!s.startedAt) return { ...s, plan: build(s, now, pinned(s)) };
+  const left = Math.min(roundsOf(s) * s.settings.courts - s.matches.length, Math.floor((endOf(s) - now) / durOf(s)) * s.settings.courts);
+  return retime({ ...s, plan: build(s, now, keep, Math.max(s.plan.length, left)) }, now);
 }
 
-export const reshuffle = (s, now) => ({ ...s, plan: replan(s, now, []).plan });
+export const reshuffle = (s, now) => (s.startedAt ? rebuild(s, now, []) : { ...s, plan: build(s, now, []) });
+
+// 換一個人進某場的代價：越常當隊友或對手的越高。
+function meetCost(ledger, m, out, into) {
+  const mate = (m.a.includes(out) ? m.a : m.b).filter((id) => id !== out);
+  const foes = m.a.includes(out) ? m.b : m.a;
+  const count = (map, id) => (map.get(pairKey(into, id)) || 0) ** 2;
+  return mate.reduce((t, id) => t + 2 * count(ledger.partner, id), 0) + foes.reduce((t, id) => t + count(ledger.opponent, id), 0);
+}
+const put = (m, x, y) => ({ ...m, a: m.a.map((id) => (id === x ? y : id)), b: m.b.map((id) => (id === x ? y : id)) });
+const wholeLedger = (s) => {
+  const ledger = Ledger.from(s);
+  s.plan.forEach((m) => ledger.record(m));
+  return ledger;
+};
+const cheapest = (list, cost) => list.map((x) => [cost(x), x]).sort((x, y) => x[0] - y[0])[0]?.[1];
+
+// 有人不能上的場次，只換掉那個人，其他場次不動。人手不夠時才重排。
+function repair(s, now) {
+  let next = retime(s, now);
+  for (let i = 0; i < next.plan.length; i++) {
+    for (const id of playersOf(next.plan[i])) {
+      const m = next.plan[i];
+      const fits = (p) => p && canPlay(p, m.at, m.at + durOf(s));
+      if (fits(findPlayer(next, id))) continue;
+      const near = new Set(
+        [...liveMatches(next).map((x) => ({ ...x, at: x.startedAt })), ...next.plan].filter((x) => x === m || Math.abs(x.at - m.at) < durOf(s)).flatMap(playersOf),
+      );
+      const counts = gameCounts(next);
+      const ledger = wholeLedger(next);
+      const sub = cheapest(
+        next.players.filter((p) => fits(p) && !near.has(p.id)),
+        (p) => 10 * counts.get(p.id).total + meetCost(ledger, m, id, p.id),
+      );
+      if (!sub) return rebuild(next, now);
+      next = { ...next, plan: next.plan.map((x, k) => (k === i ? put(x, id, sub.id) : x)) };
+    }
+  }
+  return retime(next, now);
+}
+
+// 名單變動後調整賽程。joined：這些人要排進來。
+function adjust(s, now, joined = []) {
+  if (!s.startedAt) return rebuild(s, now);
+  const planned = new Set(s.plan.flatMap(playersOf));
+  return joined.some((id) => !planned.has(id)) ? rebuild(s, now) : repair(s, now);
+}
+
+/** 兩個狀態之間，還沒開打的場次有幾場不一樣。 */
+export function changedAhead(before, after) {
+  const key = (m) => (m ? `${m.a}|${m.b}` : '');
+  const n = Math.max(before.plan.length, after.plan.length);
+  return Array.from({ length: n }, (_, i) => i).filter((i) => key(before.plan[i]) !== key(after.plan[i])).length;
+}
 
 // ---- 名單 ----
 
@@ -87,9 +168,6 @@ export const toRosterPlayer = ({ name, type = 'dropin', level = null, id: libId 
   credit: 0,
 });
 
-// 開打後名單變動時，已公布的下一組不動。
-const steady = (s) => (s.startedAt ? 1 : 0);
-
 export function addPlayers(s, people, now) {
   const players = [...s.players];
   people.forEach((p) => {
@@ -97,19 +175,19 @@ export function addPlayers(s, people, now) {
       players.push({ ...toRosterPlayer(p), arrivedAt: s.startedAt ? now : null });
     }
   });
-  return refresh({ ...s, players }, now, steady(s));
+  return adjust({ ...s, players }, now, players.slice(s.players.length).map((p) => p.id));
 }
 
 export const hasPlayed = (s, id) => s.matches.some((m) => playersOf(m).includes(id));
 
 export function removePlayer(s, id, now) {
   if (hasPlayed(s, id)) return setStatus(s, id, { status: 'left' }, now);
-  return refresh({ ...s, players: s.players.filter((p) => p.id !== id) }, now, steady(s));
+  return adjust({ ...s, players: s.players.filter((p) => p.id !== id) }, now);
 }
 
 export function updatePlayer(s, id, patch, now) {
   const next = { ...s, players: s.players.map((p) => (p.id === id ? { ...p, ...patch } : p)) };
-  return 'level' in patch ? refresh(next, now, steady(s)) : next;
+  return 'level' in patch && !s.startedAt ? rebuild(next, now) : next;
 }
 
 /**
@@ -134,7 +212,9 @@ export function setStatus(s, id, patch, now) {
     const fixed = pool.length > kept.length ? resolveMatch(match, pool, Ledger.from({ ...next, matches: others }), pickOptions(next)) : null;
     next = { ...next, matches: fixed ? next.matches.map((m) => (m === match ? fixed : m)) : others };
   }
-  return refresh(next, now, steady(s));
+  const p = findPlayer(next, id);
+  const coming = p.status === 'here' || (p.status === 'late' && p.eta != null);
+  return adjust(next, now, coming ? [id] : []);
 }
 
 // 球員庫改了資料時，同步到今天名單裡的同一個人。繳費狀態不動。
@@ -148,7 +228,16 @@ export function syncFromLibrary(s, entry, now) {
 export function updateSettings(s, patch, now) {
   const next = { ...s, ...('date' in patch ? { date: patch.date } : {}), settings: { ...s.settings, ...patch } };
   delete next.settings.date;
-  return refresh(next, now, steady(s));
+  if (!s.startedAt) return rebuild(next, now);
+  if (!['courts', 'total', 'dur'].some((k) => k in patch)) return next;
+  // 開打後改場地數或時間：已排好的照舊，多的接在後面，少的從最後面拿掉。
+  const begun = s.matches.length;
+  const half = begun % s.settings.courts;
+  const left =
+    Math.max(0, roundsOf(next) - Math.ceil(begun / s.settings.courts)) * next.settings.courts +
+    (half ? Math.min(next.settings.courts, s.settings.courts - half) : 0);
+  const plan = left > s.plan.length ? build(next, now, s.plan.map((_, i) => i), left, true) : s.plan.slice(0, left);
+  return retime({ ...next, plan }, now);
 }
 
 // ---- 場上 ----
@@ -164,13 +253,55 @@ export function bench(s) {
   return s.players.filter((p) => p.status === 'here' && !busy.has(p.id));
 }
 
+// 這面場地接下來打哪一組。照賽程順序；有人還在別面場地打時，先看同一輪的另一組，
+// 再不行就由等候的人先上，並把他之後的一場還給沒上到的人，兩人的場數都不變。
+function takeNext(s, pool, now) {
+  const free = new Set(pool);
+  const turn = s.plan.slice(0, s.settings.courts).findIndex((m) => playersOf(m).every((id) => free.has(id)));
+  if (turn >= 0) return { match: s.plan[turn], plan: s.plan.filter((_, i) => i !== turn) };
+  let [match, ...plan] = s.plan;
+  const missing = playersOf(match).filter((x) => !free.has(x));
+  for (const id of missing) {
+    const ledger = wholeLedger({ ...s, plan: [match, ...plan] });
+    // 還給他的那一場：選兩人對調後重複最少的，盡量不要和他的其他場次連在一起。
+    const near = s.settings.courts;
+    const nearby = (k) => plan.slice(Math.max(0, k - near), k + near + 1).filter((m) => playersOf(m).includes(id)).length + (k < near ? 1 : 0);
+    const giveBack = (y) =>
+      cheapest(
+        plan.map((m, k) => k).filter((k) => {
+          const m = plan[k];
+          return playersOf(m).includes(y) && !playersOf(m).includes(id) && canPlay(findPlayer(s, id), m.at, m.at + durOf(s));
+        }),
+        (k) => meetCost(ledger, plan[k], y, id) + 4 * nearby(k),
+      );
+    const sub = cheapest(pool.filter((y) => !playersOf(match).includes(y)), (y) => {
+      const k = giveBack(y);
+      return meetCost(ledger, match, id, y) + (k === undefined ? 100 : meetCost(ledger, plan[k], y, id));
+    });
+    if (!sub) return null;
+    const k = giveBack(sub);
+    match = put(match, id, sub);
+    if (k !== undefined) plan = plan.map((m, i) => (i === k ? put(m, sub, id) : m));
+  }
+  // 換過人的這一組重新分邊，選隊友和對手重複最少的分法。
+  const [w, x, y, z] = playersOf(match);
+  const ledger = wholeLedger({ ...s, plan });
+  match = cheapest([match, { ...match, a: [w, y], b: [x, z] }, { ...match, a: [w, z], b: [x, y] }], (m) =>
+    playersOf(m).reduce((t, id) => t + meetCost(ledger, m, id, id), 0),
+  );
+  return { match, plan };
+}
+
 function sendOn(s, court, now) {
-  const until = now + s.settings.dur * MIN;
+  const until = now + durOf(s);
   const pool = bench(s).filter((p) => p.leaveAt == null || p.leaveAt >= until).map((p) => p.id);
+  if (pool.length < 4) return s;
   const ledger = Ledger.from(s);
   s.matches.filter((m) => m.endedAt === now).forEach((m) => playersOf(m).forEach((id) => ledger.freed.add(id)));
-  const match = pool.length >= 4 ? resolveMatch(s.plan[0], pool, ledger, pickOptions(s)) : null;
-  if (!match) return s;
+  // 排好的都打完了還想加打，就從等候的人裡挑一組。
+  const next = s.plan.length ? takeNext(s, pool, now) : { match: resolveMatch(null, pool, ledger, pickOptions(s)), plan: [] };
+  if (!next) return s;
+  const { match, plan } = next;
   const present = s.players.filter((p) => p.status === 'here');
   const share = 4 / Math.max(4, present.length);
   return {
@@ -178,7 +309,7 @@ function sendOn(s, court, now) {
     pace: s.pace + share,
     players: s.players.map((p) => (p.status === 'here' ? { ...p, credit: (p.credit || 0) + share } : p)),
     matches: [...s.matches, { id: newId(), court, a: match.a, b: match.b, startedAt: now, endedAt: null }],
-    plan: s.plan.slice(1),
+    plan,
   };
 }
 
@@ -188,21 +319,21 @@ export const idleCourts = (s) => {
 };
 
 export function startSession(s, now) {
-  let next = { ...s, startedAt: now, date: today(new Date(now)) };
+  let next = repair({ ...s, startedAt: now, date: today(new Date(now)) }, now);
   idleCourts(next).forEach((c) => (next = sendOn(next, c, now)));
-  return settle(next, now);
+  return retime(next, now);
 }
 
-export const startCourt = (s, court, now) => settle(sendOn(s, court, now), now);
+export const startCourt = (s, court, now) => retime(sendOn(s, court, now), now);
 
-/** 某幾面場地打完。只動這幾面，其他場地不受影響。 */
-export function finishMatches(s, ids, now) {
+/** 某幾面場地打完，換賽程的下一組上場。只動這幾面，其他場地不受影響。stop：打完就收場，不換下一組。 */
+export function finishMatches(s, ids, now, stop = false) {
   const done = s.matches.filter((m) => ids.includes(m.id));
   let next = { ...s, matches: s.matches.map((m) => (ids.includes(m.id) ? { ...m, endedAt: now } : m)) };
-  if (now < endOf(s)) {
-    done.filter((m) => m.court <= s.settings.courts).forEach((m) => (next = sendOn(next, m.court, now)));
-  }
-  return settle(next, now);
+  done
+    .filter((m) => !stop && m.court <= s.settings.courts)
+    .forEach((m) => next.plan.length && (next = sendOn(next, m.court, now)));
+  return retime(next, now);
 }
 
 // ---- 換人 ----
@@ -212,27 +343,128 @@ const flip = (x, y) => (id) => (id === x ? y : id === y ? x : id);
 export function swapLive(s, x, y, now) {
   const f = flip(x, y);
   const matches = s.matches.map((m) => (m.endedAt == null ? { ...m, a: m.a.map(f), b: m.b.map(f) } : m));
-  return settle({ ...s, matches }, now);
+  return retime({ ...s, matches }, now);
 }
 
+// 只換指定的這一場，其他場次不動。
 export function swapPlanned(s, index, x, y, now) {
   const f = flip(x, y);
   const plan = s.plan.map((m, i) => (i === index ? { ...m, a: m.a.map(f), b: m.b.map(f), pinned: true } : m));
-  return refresh({ ...s, plan }, now, index + 1);
+  return retime({ ...s, plan }, now);
 }
 
-export function swapOptions(s, target, id) {
-  const match = target.kind === 'live' ? s.matches.find((m) => m.id === target.matchId) : s.plan[target.index];
+const groupOf = (s, target) => (target.kind === 'live' ? s.matches.find((m) => m.id === target.matchId) : s.plan[target.index]);
+
+/** 兩組整組對調時段，其他場次不動。target 可以是正在打的或還沒開打的，index 是還沒開打的那一組。 */
+function exchange(s, target, index, now) {
+  const one = groupOf(s, target);
+  const two = s.plan[index];
+  const teams = ({ a, b }) => ({ a, b });
+  return {
+    ...s,
+    matches: s.matches.map((m) => (target.kind === 'live' && m === one ? { ...m, ...teams(two), startedAt: now } : m)),
+    plan: s.plan.map((m, i) => {
+      if (i === index) return { ...m, ...teams(one), pinned: true };
+      return target.kind === 'plan' && i === target.index ? { ...m, ...teams(two), pinned: true } : m;
+    }),
+  };
+}
+export const swapGroups = (s, target, index, now) => retime(exchange(s, target, index, now), now);
+
+// 誰會同時段重複上場、連打，或排到時還不在場。
+function clashes(s, now) {
+  const dur = durOf(s);
+  const list = [...liveMatches(s).map((m) => ({ ...m, at: Math.max(m.startedAt + dur, now) - dur })), ...s.plan];
+  const found = new Set();
+  list.forEach((m, i) => {
+    playersOf(m).forEach((id) => {
+      const p = findPlayer(s, id);
+      if (i >= list.length - s.plan.length && p && !canPlay(p, m.at, m.at + dur)) found.add(`${id}|那時還不在場`);
+      list.slice(i + 1).forEach((o) => {
+        if (!playersOf(o).includes(id)) return;
+        const gap = Math.abs(o.at - m.at);
+        if (gap < dur * 0.9) found.add(`${id}|同時段有兩場`);
+        else if (gap < dur * 1.5) found.add(`${id}|會連打兩場`);
+      });
+    });
+  });
+  return found;
+}
+
+/** 這樣換會多出哪些狀況，給使用者參考。 */
+function warnings(s, after, now) {
+  const before = clashes(s, now);
+  const groups = new Map();
+  [...clashes(after, now)].filter((x) => !before.has(x)).forEach((x) => {
+    const [id, what] = x.split('|');
+    groups.set(what, [...(groups.get(what) || []), findPlayer(s, id)?.name]);
+  });
+  return [...groups].map(([what, who]) => `${who.join('、')}${what}`);
+}
+
+/** 可以整組對調的場次。正在打的只能和四個人都能上場的組對調。 */
+export function groupOptions(s, target, now) {
+  if (!groupOf(s, target)) return [];
+  const free = new Set(bench(s).map((p) => p.id));
+  if (target.kind === 'live') playersOf(groupOf(s, target)).forEach((id) => free.add(id));
+  return s.plan
+    .map((match, index) => ({ match, index }))
+    .filter(({ index }) => !(target.kind === 'plan' && index === target.index))
+    .map(({ match, index }) => {
+      const stuck = target.kind === 'live' ? playersOf(match).filter((id) => !free.has(id)) : [];
+      return {
+        match,
+        index,
+        blocked: stuck.length ? `${stuck.map((id) => findPlayer(s, id)?.name).join('、')}現在不能上場` : '',
+        warnings: warnings(s, exchange(s, target, index, now), now),
+      };
+    });
+}
+
+// 換完以後，場數會不會差太多。
+function uneven(s, out, into, inMatch) {
+  if (inMatch.includes(into)) return [];
+  const counts = gameCounts(s);
+  const more = counts.get(into).total + 1;
+  const fewest = Math.min(...s.players.filter((p) => p.status === 'here').map((p) => counts.get(p.id).total - (p.id === out ? 1 : 0)));
+  return more - fewest >= 3 ? [`會比最少的人多 ${more - fewest} 場`] : [];
+}
+
+export function swapOptions(s, target, id, now = Date.now()) {
+  const match = groupOf(s, target);
   if (!match) return [];
   const partner = [match.a, match.b].find((t) => t.includes(id))?.find((x) => x !== id);
   const busy = new Map(liveMatches(s).flatMap((m) => playersOf(m).map((x) => [x, m.court])));
   return s.players
     .filter((p) => p.id !== id && p.id !== partner)
     .filter((p) => (target.kind === 'live' ? p.status === 'here' : p.status === 'here' || p.status === 'late'))
-    .map((p) => ({ player: p, court: busy.get(p.id) ?? null, same: playersOf(match).includes(p.id) }));
+    .map((p) => ({
+      player: p,
+      court: busy.get(p.id) ?? null,
+      same: playersOf(match).includes(p.id),
+      warnings: target.kind === 'plan' ? warnings(s, swapPlanned({ ...s, startedAt: null }, target.index, id, p.id), now).concat(uneven(s, id, p.id, playersOf(match))) : [],
+    }));
 }
 
 // ---- 統計 ----
+
+/** 剛上場的組合是不是臨時調整過（原本排的人還在別面場地打）。 */
+export function stoodIn(before, after) {
+  const key = (m) => `${m.a}|${m.b}`;
+  const planned = new Set(before.plan.map(key));
+  return before.plan.length > 0 && after.matches.slice(before.matches.length).some((m) => !planned.has(key(m)));
+}
+
+/** 整份賽程照順序分成一輪一輪：打完的、正在打的、還沒開打的。 */
+export function roundList({ matches, plan }) {
+  const all = [
+    ...matches.map((match) => ({ match, state: match.endedAt == null ? 'live' : 'done', at: match.startedAt })),
+    ...plan.map((match, index) => ({ match, state: 'plan', at: match.at, index })),
+  ];
+  const people = new Set(all.flatMap((x) => playersOf(x.match))).size;
+  const size = Math.max(1, Math.min(Math.floor(people / 4), Math.max(1, ...all.map((x) => x.match.court))));
+  return Array.from({ length: Math.ceil(all.length / size) }, (_, i) => all.slice(i * size, (i + 1) * size));
+}
 
 export function gameCounts(s) {
   const counts = new Map(s.players.map((p) => [p.id, { done: 0, live: 0, planned: 0 }]));
@@ -275,13 +507,11 @@ export function publicView(s) {
 
 export function lineText(s, link) {
   const n = (id) => findPlayer(s, id)?.name || '（已移除）';
-  const row = (m, at, mark = '') => `${clock(at)} 場地${m.court}：${m.a.map(n).join('、')} vs ${m.b.map(n).join('、')}${mark}`;
+  const row = ({ match: m, at, state }) =>
+    `${clock(at)} 場地${m.court}：${m.a.map(n).join('、')} vs ${m.b.map(n).join('、')}${{ done: ' ✅', live: '（正在打）', plan: '' }[state]}`;
   const lines = [`🏸 羽球賽程 ${s.date}`];
-  const done = s.matches.filter((m) => m.endedAt != null);
-  if (done.length) lines.push('', '【已打完】', ...done.map((m) => row(m, m.startedAt, ' ✅')));
-  const live = liveMatches(s);
-  if (live.length) lines.push('', '【正在打】', ...live.map((m) => row(m, m.startedAt)));
-  if (s.plan.length) lines.push('', '【接下來（時間為預估）】', ...s.plan.map((m) => row(m, m.at)));
+  if (s.plan.length) lines.push('還沒打的時間為預估');
+  roundList(s).forEach((round, i) => lines.push('', `【第 ${i + 1} 輪】`, ...round.map(row)));
   if (link) lines.push('', `線上賽程：${link}`);
   return lines.join('\n');
 }

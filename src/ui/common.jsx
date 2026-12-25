@@ -8,6 +8,7 @@ const PATHS = {
   share: 'M12 15V4M8 7.500 12 3.500l4 4M5 12v8h14v-8',
   undo: 'M8 5 4 9l4 4M4 9h10a6 6 0 0 1 0 12h-3',
   close: 'M6 6l12 12M18 6 6 18',
+  grip: 'M4 8h16M4 12h16M4 16h16',
   pin: 'M9 4h6l-1 6 3 3H7l3-3-1-6ZM12 13v7',
 };
 

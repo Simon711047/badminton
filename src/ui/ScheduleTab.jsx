@@ -1,7 +1,10 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as S from '../lib/session.js';
 import { Icon, Sheet, useNow } from './common.jsx';
 import Court from './Court.jsx';
+import Rounds from './Rounds.jsx';
+import useDrag from './useDrag.js';
 
 const minutes = (ms) => Math.max(0, Math.floor(ms / 60000));
 
@@ -21,10 +24,11 @@ function SwapSheet({ session, target, id, onPick, onClose }) {
           <div className="picks">
             {list
               .sort((x, y) => counts.get(x.player.id).total - counts.get(y.player.id).total)
-              .map(({ player }) => (
+              .map(({ player, warnings }) => (
                 <button key={player.id} onClick={() => onPick(player.id)}>
                   {player.name}
                   <small>共 {counts.get(player.id).total} 場</small>
+                  {warnings.map((w) => <small key={w} className="warn">{w.replace(player.name, '')}</small>)}
                 </button>
               ))}
           </div>
@@ -35,9 +39,32 @@ function SwapSheet({ session, target, id, onPick, onClose }) {
   );
 }
 
-export default function ScheduleTab({ session, act, go, onShare, onLine, ask }) {
+const line = (m, name) => `${m.a.map(name).join('、')} 對 ${m.b.map(name).join('、')}`;
+
+// 不方便拖的時候，點把手也能從清單挑要對調的那一組。
+function GroupSheet({ session, target, name, onPick, onClose }) {
+  return (
+    <Sheet title="和哪一組對調？" onClose={onClose}>
+      <p className="muted">{line(session.plan[target.index], name)}</p>
+      <div className="picks groups">
+        {S.groupOptions(session, target, Date.now()).map((o) => (
+          <button key={o.index} onClick={() => onPick(o)}>
+            {line(o.match, name)}
+            <small>{S.clock(o.match.at)}・場地 {o.match.court}</small>
+            {o.warnings.map((w) => <small key={w} className="warn">{w}</small>)}
+          </button>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+const planTarget = (id) => ({ kind: 'plan', index: +id.slice(5) });
+
+export default function ScheduleTab({ session, act, tell, toast, go, onShare, onLine, ask }) {
   const now = useNow();
   const [swap, setSwap] = useState(null);
+  const [moving, setMoving] = useState(null);
   const name = (id) => S.findPlayer(session, id)?.name || '（已移除）';
   const live = S.liveMatches(session);
   const idle = S.idleCourts(session);
@@ -46,10 +73,36 @@ export default function ScheduleTab({ session, act, go, onShare, onLine, ask }) 
     .map((p) => ({ ...p, wait: S.waitMinutes(session, p.id, now) }))
     .sort((x, y) => y.wait - x.wait);
   const lateOnes = session.players.filter((p) => p.status === 'late').sort((x, y) => (x.eta || 0) - (y.eta || 0));
-  const done = session.matches.filter((m) => m.endedAt != null).sort((x, y) => y.endedAt - x.endedAt);
+  const last = !session.plan.length;
   const over = session.startedAt && now >= S.endOf(session);
   const alarm = S.longWait(session);
   const here = session.players.filter((p) => p.status === 'here').length;
+
+  // 整組對調：會連打或重複上場時先提醒，由使用者決定。
+  const exchange = (target, option, sure = false) => {
+    setMoving(null);
+    if (!option) return;
+    if (option.blocked) return void toast(option.blocked);
+    const run = () => act((s, t) => S.swapGroups(s, target, option.index, t), '兩組已對調，其他場次不變');
+    if (target.kind === 'plan' && (sure || !option.warnings.length)) return void run();
+    ask({
+      title: target.kind === 'live' ? '換掉正在打的這一組？' : '確定要對調嗎？',
+      body: [...option.warnings.map((w) => `${w}。`), target.kind === 'live' ? '這面場地會重新計時，原本的人改到對調的那一場。' : ''].join(''),
+      action: '對調',
+      onYes: run,
+    });
+  };
+  const { drag, ghost, grip } = useDrag({
+    onTap: (from) => setMoving(planTarget(from)),
+    onDrop: (from, to) => {
+      const toLive = to.startsWith('live-');
+      const target = toLive ? { kind: 'live', matchId: to.slice(5) } : planTarget(to);
+      exchange(target, S.groupOptions(session, target, Date.now()).find((o) => o.index === planTarget(from).index));
+    },
+  });
+  const dragClass = (id) => (drag?.from === id ? 'dragging' : drag?.over === id ? 'over' : '');
+  const swapped = (text) => (before, after) => (S.stoodIn(before, after) ? `${text}。原本排的人還在打，先由等候的人上場` : text);
+  const finish = (ids, text, stop) => act((s, t) => S.finishMatches(s, ids, t, stop), swapped(text));
 
   if (session.players.length < 4) {
     return (
@@ -99,10 +152,10 @@ export default function ScheduleTab({ session, act, go, onShare, onLine, ask }) 
                 <b>{p.name}</b>
                 {p.eta ? `預計 ${S.clock(p.eta)} 到` : '會晚到，時間未定'}
               </span>
-              <button className="btn slim" onClick={() => act((s, t) => S.setStatus(s, p.id, { status: 'late', eta: Math.max(p.eta || t, t) + 600000 }, t), `${p.name}再晚 10 分鐘`)}>
+              <button className="btn slim" onClick={() => tell((s, t) => S.setStatus(s, p.id, { status: 'late', eta: Math.max(p.eta || t, t) + 600000 }, t), `${p.name}再晚 10 分鐘`)}>
                 晚 10 分
               </button>
-              <button className="btn slim primary" onClick={() => act((s, t) => S.setStatus(s, p.id, { status: 'here' }, t), `${p.name}到了`)}>
+              <button className="btn slim primary" onClick={() => tell((s, t) => S.setStatus(s, p.id, { status: 'here' }, t), `${p.name}到了`)}>
                 到了
               </button>
             </div>
@@ -113,7 +166,7 @@ export default function ScheduleTab({ session, act, go, onShare, onLine, ask }) 
       {!session.startedAt ? (
         <section className="kickoff">
           <p>
-            {S.clock(S.beginOf(session))} 開始，{session.settings.courts} 面場地，預排 {session.plan.length} 場。點名字可以先換人。
+            {S.clock(S.beginOf(session))} 開始，{session.settings.courts} 面場地，共 {S.roundList(session).length} 輪、{session.plan.length} 場。點名字可以換人，拖左邊的把手可以整組對調。
           </p>
           <button className="btn primary big" disabled={here < 4} onClick={() => act(S.startSession, '開始打球')}>
             開始打球
@@ -126,33 +179,37 @@ export default function ScheduleTab({ session, act, go, onShare, onLine, ask }) 
             {live.map((m) => {
               const used = minutes(now - m.startedAt);
               return (
-                <section key={m.id} className="live">
+                <section key={m.id} data-group={`live-${m.id}`} className={`live ${dragClass(`live-${m.id}`)}`}>
                   <header>
                     <h2>場地 {m.court}</h2>
                     <span className={used >= session.settings.dur ? 'time up' : 'time'}>已打 {used} 分</span>
                   </header>
                   <Court match={m} name={name} onPick={pick({ kind: 'live', matchId: m.id })} />
-                  <button className="btn primary big" onClick={() => act((s, t) => S.finishMatches(s, [m.id], t), `場地 ${m.court} 打完了`)}>
-                    {over || m.court > session.settings.courts ? '打完，結束這面' : '打完，換下一組'}
+                  <button className="btn primary big" onClick={() => finish([m.id], `場地 ${m.court} 打完了`)}>
+                    {last || m.court > session.settings.courts ? '打完，結束這面' : '打完，換下一組'}
                   </button>
+                  {over && !last && m.court <= session.settings.courts && (
+                    <button className="btn" onClick={() => finish([m.id], `場地 ${m.court} 結束了`, true)}>時間到了，結束這面</button>
+                  )}
                 </section>
               );
             })}
             {idle.map((c) => (
               <section key={c} className="live idle">
                 <header><h2>場地 {c}</h2><span className="time">空著</span></header>
-                <p>{waiting.length >= 4 ? (over ? '活動時間到了，還想打可以再開一場。' : '可以上場了。') : `等候的人不到 4 位，目前 ${waiting.length} 位。`}</p>
-                <button className="btn big" disabled={waiting.length < 4} onClick={() => act((s, t) => S.startCourt(s, c, t), `場地 ${c} 開打`)}>
-                  排一組上場
+                <p>{waiting.length < 4 ? `等候的人不到 4 位，目前 ${waiting.length} 位。` : last ? '排好的場次都打完了，還想打可以再加一場。' : '可以上場了。'}</p>
+                <button className="btn big" disabled={waiting.length < 4} onClick={() => act((s, t) => S.startCourt(s, c, t), swapped(`場地 ${c} 開打`))}>
+                  {last ? '加打一場' : '換下一組上場'}
                 </button>
               </section>
             ))}
           </div>
           {live.length > 1 && (
-            <button className="btn wide" onClick={() => act((s, t) => S.finishMatches(s, live.map((m) => m.id), t), '所有場地都換場了')}>
-              所有場地同時換場
+            <button className="btn wide" onClick={() => finish(live.map((m) => m.id), last ? '所有場地都打完了' : '所有場地都換場了')}>
+              {last ? '所有場地都打完了' : '所有場地同時換場'}
             </button>
           )}
+          {!last && <p className="up-next"><b>下一組</b>{line(session.plan[0], name)}</p>}
           <section>
             <h2>等候中 <small>{waiting.length} 人</small></h2>
             <div className="chips">
@@ -168,37 +225,30 @@ export default function ScheduleTab({ session, act, go, onShare, onLine, ask }) 
         </>
       )}
 
-      {session.plan.length > 0 && (
+      {session.plan.length + session.matches.length > 0 && (
         <section>
-          <h2>{session.startedAt ? '接下來' : '預排'} <small>時間為預估，會依實際打完的順序調整</small></h2>
-          <ol className="plan">
-            {session.plan.map((m, i) => (
-              <li key={i} className={i === 0 && session.startedAt ? 'next' : ''}>
-                <div className="when">
-                  <b>{i === 0 && session.startedAt ? '下一組' : S.clock(m.at)}</b>
-                  <span>{i === 0 && session.startedAt ? `約 ${S.clock(m.at)}` : `場地 ${m.court}`}</span>
-                  {m.pinned && <span title="手動調整過"><Icon name="pin" /></span>}
-                </div>
-                <Court small match={m} name={name} onPick={pick({ kind: 'plan', index: i })} />
-              </li>
-            ))}
-          </ol>
+          <h2>全部賽程 <small>還沒打的時間為預估</small></h2>
+          <Rounds
+            view={session}
+            name={name}
+            started={!!session.startedAt}
+            pick={(x) => pick({ kind: 'plan', index: x.index })}
+            groupId={(x) => (x.state === 'plan' ? `plan-${x.index}` : undefined)}
+            classOf={(x) => (x.state === 'plan' ? dragClass(`plan-${x.index}`) : '')}
+            grip={(x) => (
+              <button
+                className="grip"
+                aria-label={`場地 ${x.match.court} 這組和別組對調`}
+                {...grip(`plan-${x.index}`, line(x.match, name))}
+              >
+                <Icon name="grip" />
+              </button>
+            )}
+          />
         </section>
       )}
-
-      {done.length > 0 && (
-        <details>
-          <summary>已打完 {done.length} 場</summary>
-          <ol className="plan done">
-            {done.map((m) => (
-              <li key={m.id}>
-                <div className="when"><b>{S.clock(m.startedAt)}</b><span>場地 {m.court}・{minutes(m.endedAt - m.startedAt)} 分</span></div>
-                <Court small match={m} name={name} />
-              </li>
-            ))}
-          </ol>
-        </details>
-      )}
+      {drag && createPortal(<div className="ghost" ref={ghost}><span>{drag.label}</span></div>, document.body)}
+      {moving && <GroupSheet session={session} target={moving} name={name} onPick={(o) => exchange(moving, o, true)} onClose={() => setMoving(null)} />}
       {swap && <SwapSheet session={session} {...swap} onPick={doSwap} onClose={() => setSwap(null)} />}
     </div>
   );

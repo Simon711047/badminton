@@ -155,7 +155,16 @@ textarea { width: 100%; resize: vertical; }
 .when span { font-size: 0.82rem; color: var(--soft); }
 .when .icon { width: 16px; height: 16px; }
 .plan .next .court { outline: 3px solid var(--shuttle); }
-.plan.done .court { opacity: 0.72; }
+.plan .is-done { opacity: 0.55; }
+.plan .is-live .court { outline: 3px solid var(--action); }
+.round { margin-top: 14px; }
+.round h3 small { font-weight: 400; color: var(--soft); }
+.grip { display: grid; place-items: center; width: 60px; height: 44px; margin-top: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.dragging { opacity: 0.4; }
+.over .court { outline: 4px solid var(--action); outline-offset: 2px; }
+.ghost { position: fixed; z-index: 9; top: 0; left: 0; pointer-events: none; }
+.ghost span { position: absolute; left: 16px; bottom: 16px; width: max-content; max-width: 60vw; padding: 8px 12px; border-radius: 10px; background: var(--action); color: var(--on-action); font-weight: 700; box-shadow: 0 6px 20px #0005; }
+.up-next { display: grid; gap: 2px; padding: 10px 12px; border-left: 4px solid var(--shuttle); background: var(--card); }
 .me .court { outline: 3px solid var(--shuttle); }
 summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
 
@@ -196,6 +205,8 @@ summary { min-height: 44px; display: flex; align-items: center; cursor: pointer;
 .picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; margin-top: 6px; }
 .picks button { min-height: 54px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-weight: 700; }
 .picks small { display: block; font-weight: 400; color: var(--soft); }
+.picks.groups { grid-template-columns: 1fr; }
+.picks .warn { color: var(--warn); }
 .link { overflow-wrap: anywhere; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 0.9rem; }
 .requests { display: grid; gap: 8px; }
 .requests li { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-wrap: anywhere; }

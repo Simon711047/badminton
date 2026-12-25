@@ -9,6 +9,7 @@
 //         有填程度時，兩隊程度總和也會盡量接近。
 //
 // 預排（plan）會模擬到活動結束，試很多種排法後留下整體最好的一種。
+// 開打後預排就固定下來，只往下推進；名單或設定變動時才調整還沒開打的部分（見 session.js）。
 
 export const DEFAULT_LEVEL = 3;
 export const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -156,14 +157,14 @@ export function resolveMatch(entry, pool, ledger, options) {
   return { ...entry, a: entry.a.map(fill), b: entry.b.map(fill) };
 }
 
-const canPlay = (p, from, until) =>
+export const canPlay = (p, from, until) =>
   (p.status === 'here' || (p.status === 'late' && p.eta != null && p.eta <= from)) &&
   (p.leaveAt == null || until <= p.leaveAt);
 
 const isPresent = (p, at) =>
   (p.status === 'here' || (p.status === 'late' && p.eta != null && p.eta <= at)) && (p.leaveAt == null || at < p.leaveAt);
 
-function simulate(session, { now, begin, end, keep, noise, rng }) {
+function simulate(session, { now, begin, end, keep, limit, fixed, noise, rng }) {
   const { players, matches, settings, plan } = session;
   const dur = settings.dur * MIN;
   const catchUp = settings.late === 'catchup';
@@ -189,7 +190,7 @@ function simulate(session, { now, begin, end, keep, noise, rng }) {
   while (guard++ < 400) {
     courts.sort((x, y) => x.free - y.free || x.court - y.court);
     const c = courts[0];
-    if (!c || c.free >= end) break;
+    if (!c || c.free >= end || out.length >= limit) break;
     if (c.closing) {
       c.busy.forEach((id) => ledger.freed.add(id));
       courts.shift();
@@ -207,7 +208,7 @@ function simulate(session, { now, begin, end, keep, noise, rng }) {
       ? players.filter((p) => canPlay(p, at, at + dur) && courts.some((x) => x.free <= at && x.busy.includes(p.id))).map((p) => p.id)
       : [];
     const usable = playersOf(entry || { a: [], b: [] }).some((id) => soon.includes(id)) ? [...pool, ...soon] : pool;
-    const match = usable.length >= 4 ? resolveMatch(entry, usable, ledger, options) : null;
+    const match = entry && fixed ? entry : usable.length >= 4 ? resolveMatch(entry, usable, ledger, options) : null;
     if (!match) {
       // 人不夠，等下一個時間點（別的場地打完，或有人到場）再看
       const later = [
@@ -245,14 +246,16 @@ function score({ ledger }, session) {
 /**
  * 從現在排到活動結束。
  * @param budget  最多花幾毫秒找更好的排法（至少試 6 種）
+ * @param limit 最多排幾場
+ * @param fixed 保留的預排完全照舊，不檢查有沒有人不能上
  * @param keep  要保留的預排順位，例如 [0, 1] 表示前兩組不變；人已不在場時會自動改排
  */
-export function buildPlan(session, { now, begin, end, keep = [], rng = Math.random, tries = 60, budget = 150 }) {
+export function buildPlan(session, { now, begin, end, keep = [], limit = Infinity, fixed = false, rng = Math.random, tries = 60, budget = 150 }) {
   let best = [];
   let bestScore = Infinity;
   const started = Date.now();
   for (let i = 0; i < tries && (i < 6 || Date.now() - started < budget); i++) {
-    const run = simulate(session, { now, begin, end, keep, rng, noise: i === 0 ? 0 : 6 });
+    const run = simulate(session, { now, begin, end, keep, limit, fixed, rng, noise: i === 0 ? 0 : 6 });
     const s = score(run, session);
     if (s < bestScore) {
       bestScore = s;
